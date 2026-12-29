@@ -1,0 +1,6 @@
+foreach(lang C CXX)
+  set(CMAKE_${lang}_ARCHIVE_CREATE "<CMAKE_AR> ar qc <TARGET> <OBJECTS>")
+  set(CMAKE_${lang}_ARCHIVE_FINISH "<CMAKE_AR> ranlib <TARGET>")
+  set(CMAKE_${lang}_VERBOSE_FLAG "")
+  set(CMAKE_${lang}_VERBOSE_LINK_FLAG "")
+endforeach()

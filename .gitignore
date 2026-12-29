@@ -22,3 +22,12 @@ __pycache__/
 .claude/worktrees/
 .claude/settings.local.json
 dist/
+
+# Zig preprocessor output from CMake compiler checks
+/-
+# Local movies, state, captures and private data outside the normal ignored paths
+*.oswf
+*.oswz
+*.oss
+*.rgba
+opensk_manifest.txt

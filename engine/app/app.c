@@ -2391,7 +2391,7 @@ static void fill_point_lights(OskFrameView *v, f32 dt) {
     append_torch_lights(v);
 }
 
-#ifndef __vita__
+#if !defined(__vita__) && !defined(OSK_BANANA)
 /* Darkens everything the renderer lights or tints (fade to black for location changes). */
 static void apply_fade(OskFrameView *v, f32 fade) {
     if (fade <= 0.f) return;
@@ -13949,7 +13949,7 @@ static void items_target_name(const OskWorldItemTarget *t, char *out, u32 cap) {
         osk_items_get(t->base, &it);
         snprintf(out, cap, "%s", it.name);
     }
-    if (!out[0]) snprintf(out, cap, t->type == OSK_WTARGET_CONTAINER ? "Container" : t->type == OSK_WTARGET_USE ? "Bed" : ui_say("Item"));
+    if (!out[0]) snprintf(out, cap, "%s", t->type == OSK_WTARGET_CONTAINER ? "Container" : t->type == OSK_WTARGET_USE ? "Bed" : ui_say("Item"));
     items_sanitize(out);
 }
 
@@ -14470,7 +14470,9 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
         }
         const char *crime = t->owned && !readable(t) && (plant || t->type != OSK_WTARGET_USE) ? "!" : "";
         if (lv) lock_line(lv, lock, sizeof lock);
-        else if (t->type == OSK_WTARGET_USE && !plant) snprintf(lock, sizeof lock, t->owned ? " (%s)" : "", ui_say("Owned"));
+        else if (t->type == OSK_WTARGET_USE && !plant) {
+            if (t->owned) snprintf(lock, sizeof lock, " (%s)", ui_say("Owned"));
+        }
         else if (osk_loot_emptied(t->ref)) snprintf(lock, sizeof lock, " (%s)", ui_say("Empty"));
         if (t->count > 1) snprintf(IT.prompt, sizeof IT.prompt, "~%s %s\n%s (%d)", crime, verb, name, (int)t->count);
         else snprintf(IT.prompt, sizeof IT.prompt, "~%s %s\n%s%s", crime, verb, name, lock);
@@ -18636,7 +18638,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     else osk_world_unseen();
     if (F->draws.shadow_casters && !s_undrawn) osk_world_build_shadow_casters_ex(&F->view, F->view.shadow_radius, &F->draws, wsh);
     fill_point_lights(&F->view, dt); /* after build_draws so interior rooms_update() runs once per frame */
-#ifndef __vita__
+#if !defined(__vita__) && !defined(OSK_BANANA)
     apply_fade(&F->view, fmaxf(DR.fade, QG.fade)); /* tools: no overlay pass. The Vita draws F->fade as a black overlay */
 #endif
     OSK_ZONE_END();

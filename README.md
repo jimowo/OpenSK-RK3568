@@ -1,3 +1,13 @@
+# OpenSK-BananaOS
+
+[中文构建、部署、按键与测试说明](banana/README.md)
+
+This branch adds a native AArch64 port of [OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita) for the Anbernic RG DS running BananaOS. The port uses Vulkan, DRM/KMS and SDL2. Supply your own Skyrim (2011) data locally. The repository contains no game data or converted assets.
+
+The original Vita documentation follows. Its platform-specific build steps and performance figures apply to the upstream Vita project.
+
+---
+
 <div align="center">
 
 # OpenSK-Vita

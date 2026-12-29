@@ -1,0 +1,44 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+layout(set=1,binding=0) uniform sampler2D img[5];
+layout(location=0) in vec2 uv;
+layout(location=1) in vec4 light;
+layout(location=2) in vec4 layers;
+layout(location=3) in float fogMix;
+layout(location=4) in vec3 world;
+layout(location=0) out vec4 result;
+void main(){
+    vec4 sample0=texture(img[0],uv);
+#ifdef LAND
+    vec3 tex=sample0.rgb*max(0.,1.-dot(layers,vec4(1)))+
+        texture(img[1],uv).rgb*layers.x + texture(img[2],uv).rgb*layers.y+
+        texture(img[3],uv).rgb*layers.z + texture(img[4],uv).rgb*layers.w;
+    result=vec4(mix(tex*light.rgb,f.fog.rgb,fogMix),1);
+#else
+    float alpha=sample0.a*light.a;
+    if(alpha<pc.scale.w) discard;
+    if(pc.flags.z==64u) {
+        uvec2 cell=uvec2(clamp(floor((world.xy+f.eye.xy-pc.extra.xy)*pc.extra.z),vec2(0),vec2(3)));
+        if(((pc.flags.w>>(cell.x+4u*cell.y))&1u)!=0u) discard;
+    }
+    vec3 c=sample0.rgb*(light.rgb+(pc.flags.z==64u?vec3(0):pc.extra.rgb));
+    if ((pc.flags.x&64u)!=0u && pc.flags.z!=64u)
+        c=sample0.rgb*(light.rgb+pc.extra.rgb*texture(img[2],uv).rgb);
+    if ((pc.flags.x&512u)!=0u) {
+        c=sample0.rgb*light.rgb*pc.extra.rgb*pc.extra.a;
+        // Effect meshes store greyscale/opacity in the base texture, not display colours.
+        if ((pc.flags.x&2097152u)!=0u)
+            c=texture(img[1],clamp(vec2(sample0.g,light.r*pc.extra.r),.003,.997)).rgb*pc.extra.a;
+        if ((pc.flags.x&4194304u)!=0u)
+            alpha=texture(img[1],clamp(vec2(sample0.a,light.a),.003,.997)).a;
+    }
+    if ((pc.flags.x&16384u)!=0u) {
+        vec2 q=(world.xy+f.eye.xy)*.028;
+        float ripple=sin(q.x+f.eye.w)*cos(q.y+q.x*.45-f.eye.w*.7);
+        c=mix(vec3(.055,.18,.22),f.horizon.rgb,.27+.07*ripple);
+        alpha=.77;
+    }
+    result=vec4(mix(c,f.fog.rgb,fogMix),alpha);
+#endif
+}

@@ -10,7 +10,12 @@ if(OSK_TARGET_VITA AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain")
 endif()
 
-project(OpenSKVita C CXX ASM)
+option(OSK_BANANA "Build the AArch64 BananaOS runtime" OFF)
+if(OSK_BANANA)
+  project(OpenSKVita C CXX)
+else()
+  project(OpenSKVita C CXX ASM)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -115,8 +120,19 @@ if(OSK_MANY_LIGHTS)
   add_compile_definitions(OSK_MANY_LIGHTS=1)
 endif()
 
+if(OSK_BANANA)
+  if(VITA OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "OSK_BANANA requires Linux")
+  endif()
+  add_compile_definitions(OSK_BANANA=1)
+  add_compile_options(-ffunction-sections -fdata-sections -fno-strict-aliasing -fno-math-errno -fsigned-char)
+endif()
+
 # Engine modules (portable ones build on host too, for tests).
 add_subdirectory(engine)
+if(OSK_BANANA)
+  return()
+endif()
 
 if(NOT VITA)
   add_subdirectory(tools)

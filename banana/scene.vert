@@ -1,0 +1,89 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+layout(location=0) in ivec4 position;
+layout(location=1) in vec4 normal;
+layout(location=2) in vec4 color;
+#ifdef LAND
+layout(location=3) in vec4 weights;
+#else
+layout(location=3) in vec2 uv0;
+#endif
+#ifdef SKIN
+layout(location=4) in uvec4 indices;
+layout(location=5) in vec4 boneWeights;
+layout(set=0,binding=1,std430) readonly buffer Bones { vec4 rows[]; } skin;
+#endif
+layout(location=0) out vec2 uv;
+layout(location=1) out vec4 light;
+layout(location=2) out vec4 layers;
+layout(location=3) out float fogMix;
+layout(location=4) out vec3 world;
+vec3 affine(vec4 a, vec4 b, vec4 c, vec4 v) {
+    return vec3(dot(a,v),dot(b,v),dot(c,v));
+}
+void main() {
+    vec3 p=vec3(position.xyz)*pc.scale.xyz+pc.bias.xyz;
+    vec3 n=normal.xyz;
+#ifdef SKIN
+    if(pc.flags.y!=0u) {
+        vec3 pos=vec3(0), norm=vec3(0);
+        for (int k=0;k<4;++k) {
+            uint b=pc.flags.y-1u+indices[k]*3u;
+            float w=boneWeights[k];
+            if(w>0.0) {
+                vec4 a=skin.rows[b],d=skin.rows[b+1],c=skin.rows[b+2];
+                pos+=affine(a,d,c,vec4(p,1))*w;
+                norm+=affine(a,d,c,vec4(n,0))*w;
+            }
+        }
+        p=pos; n=norm;
+    }
+#endif
+    vec3 wp=affine(pc.model[0],pc.model[1],pc.model[2],vec4(p,1));
+    n=affine(pc.model[0],pc.model[1],pc.model[2],vec4(n,0));
+    n*=inversesqrt(max(dot(n,n),0.000001));
+    uint flags=pc.flags.x;
+    float sun=1.0;
+#ifdef LAND
+    uv=(wp.xy+f.eye.xy)*vec2(1,-1)*(24./4096.);
+    layers=weights;
+    vec4 tint=vec4(color.rgb,1);
+    sun=color.a;
+#else
+    uv=uv0*pc.uv.xy+pc.uv.zw;
+    layers=vec4(0);
+    vec4 tint=vec4((flags&8u)!=0u?color.rgb:vec3(1),(flags&16u)!=0u?color.a:1.0);
+    if(pc.flags.z==1u) {
+        wp.xy+=vec2(wp.y,-wp.x)*inversesqrt(max(dot(wp.xy,wp.xy),1.0))*normal.x*color.a*pc.extra.a;
+        n=vec3(0,0,1);
+        tint.a=1.;
+    }
+    if ((flags&262144u)!=0u) {
+        // Opacity falls off at grazing angles on sheets of fog and distant clouds.
+        vec4 curve=unpackUnorm4x8(pc.flags.w);
+        curve.xy=curve.xy*2.-1.;
+        float d=curve.x-curve.y;
+        float nv=abs(dot(n,wp))*inversesqrt(max(dot(wp,wp),.0001));
+        float weight=abs(d)>.0001 ? smoothstep(0.,1.,(nv-curve.y)/d) : 1.;
+        tint.a*=mix(curve.w,curve.z,weight);
+    } else if(pc.flags.w!=0u && pc.flags.z!=64u) {
+        vec4 t=unpackUnorm4x8(pc.flags.w);
+        tint.rgb*=mix(vec3(1.),t.rgb,0.6);
+    }
+#endif
+    vec4 v=vec4(wp,1);
+    gl_Position=vec4(dot(f.vp[0],v),-dot(f.vp[1],v),dot(f.vp[2],v),dot(f.vp[3],v));
+    world=wp;
+    vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,f.sunDir.xyz))*sun;
+    for(int i=0;i<4;i++){
+        vec4 lamp=f.lamps[i*2];
+        vec3 delta=lamp.xyz-wp;
+        float r2=dot(delta,delta);
+        float falloff=max(0.,1.-r2*lamp.w);
+        lighting+=f.lamps[i*2+1].rgb*falloff*falloff*max(.12,dot(n,delta)*inversesqrt(max(1.,r2)));
+    }
+    if ((flags&512u)!=0u) lighting=vec3(1.);
+    light=vec4(lighting*tint.rgb,tint.a*pc.bias.w);
+    fogMix=clamp(f.horizon.a,0.,1.)*smoothstep(f.fog.a,f.sky.a,length(wp));
+}

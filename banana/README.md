@@ -1,0 +1,127 @@
+# OpenSK-BananaOS 真机试验版
+
+本项目基于 [OpenSK-Vita v1.3.0](https://github.com/j-w-i/OpenSK-Vita/tree/ef6051cd83ec1f78761ded45eabd8513159eb34a) 的 MIT 引擎，保留上游许可证和原 Vita 构建目标。BananaOS 版是独立的 Linux AArch64 程序，使用 Vulkan 1.1、DRM/KMS、SDL2，直接读取 OpenSK 转换的数据。无需安装 Wine、DXVK、Vita 模拟器或 TESV 可执行文件。
+
+真机范围为 Anbernic RG DS，Mali-G52，两个 640×480 DSI 面板，BananaOS 已有与当前内核匹配的 Vulkan 运行时。未测试其他型号和系统镜像。请仅使用自己合法持有的 PC 版 Skyrim 2011 或传奇版英文数据。所有游戏相关输入、转换文件、存档及截图均限本人本地使用。不要上传或打包分发。
+
+## 在设备上玩
+
+从 BananaOS 的 Ports 中选 **OpenSK**。正常启动进入英文主菜单。新游戏开场有一段脚本控制的黑屏和缓慢淡入。上屏显示游戏，下屏显示帧率、游戏时间、坐标和四个触摸快捷键。
+
+| RG DS 操作 | 功能 |
+| --- | --- |
+| A / B | 确认或互动 / 返回 |
+| X / Y | 对应界面中的三角 / 方块 |
+| 左摇杆 / 右摇杆 | 移动 / 视角 |
+| 方向键、L / R | 选择、切换页签或执行游戏动作 |
+| Start | 任务、统计和系统菜单 |
+| 点按 Select / 按住约 0.35 秒 | 十字菜单 / 物品栏 |
+| L + Start / R + Start | 快速存档 / 读入快速存档 |
+| Start + Select 同时按住约 1.1 秒 | 结束游戏，回到 BananaOS |
+| 下屏四个区域 | 确认、返回、物品栏、日志 |
+
+菜单部分图标沿用 Vita 键位。看到叉号按 A，圆圈按 B。角色创建时用方向键选种族，L / R 换页，按 Start，再按 A 确认，使用屏幕键盘后按 Start 提交。退出前先存档，快捷退出本身不会另存一次。
+
+## Windows 本地构建
+
+在仓库根目录使用 PowerShell。准备 Git for Windows、CMake 3.24 以上、Ninja、Zig、glslang 和 RG DS 的 AArch64 sysroot。脚本使用 `rgds-sdk` 目录下的 `ziglang/zig.exe`、`sysroot/include` 和 `sysroot/lib`，优先使用 `tools/cmake/data/bin` 和 `tools/bin` 提供的 CMake 和 Ninja。需要 SDL2、libdrm、Vulkan 的头文件和链接库。glslang 需支持 `-V --vn`，可放入 `local/tools` 或加入 PATH。
+
+```powershell
+./banana/build.ps1 -Sdk ../rgds-sdk -Glslang ./local/tools/glslang.exe -Fresh
+./banana/check.ps1 -Sdk ../rgds-sdk
+```
+
+本次使用 Zig 0.13.0、CMake 3.31.6、Ninja 1.11.1、glslang 16.7.0、Python 3.12.16。目标为 `aarch64-linux-gnu.2.28`。着色器在构建时转为 SPIR-V 并嵌入 ELF，设备上无需编译器。
+
+`build/banana` 存放中间文件，`build/opensk` 为部署程序。增量编译可去掉 `-Fresh`。检查脚本验证 AArch64 ELF、合成纹理解码、启动脚本语法、上游图形依赖约束和私有文件隔离。
+
+## 准备个人数据
+
+另需 Python 3.9 以上、FFmpeg、Windows 自带的 curl 和 tar。将参数改为本机的英文游戏 Data 路径。单独保留原始安装目录，避免混入 Mod 或非原版档案。脚本使用指定版本的[上游 Windows 转换器](https://github.com/j-w-i/OpenSK-Vita/releases/tag/v1.3.0)，校验 SHA-256 后只解出工具。游戏资源和存档不进入 Git。
+
+```powershell
+./banana/prepare.ps1 -Data 'D:/SteamLibrary/steamapps/common/Skyrim/Data' -Python python -FFmpeg ffmpeg.exe
+```
+
+- 默认转换英文文本、地图、人物、任务、菜单等内容，另外转换音效、环境声和上游首批任务语音。没有启用音乐、全游戏额外语音和城市预计算可见性。
+- `-SkipAudio` 可跳过音频，`-AudioOnly` 可在现有转换结果上补装音频。`-CityVisibility` 可另算围墙城市可见性，默认关闭。跳过某个步骤会保留以前已生成的文件。
+- 上游 `opensk_manifest.txt` 的 `complete no` 包括本项目主动省略的阶段。请保留真实标志。部署会检查已转换文件的长度、格式版本和 SHA-256。此次设备数据约 3.8 GiB，转换时另需临时空间。
+
+## 部署与回滚
+
+通过局域网 SSH 安装到自己的设备。先确认已知主机密钥和 SSH 私钥可用，设备停在 BananaOS 菜单。系统需要自带 `/data/store/apps/peel3ds/runtime/vulkan.sh`、匹配当前内核的驱动、SDL2 和 libdrm。构建脚本和仓库均不携带专有驱动。
+
+```powershell
+$Device = 'root@设备地址'
+$Identity = "$HOME/.ssh/rgds"
+./banana/deploy.ps1 -Device $Device -Identity $Identity -DataOnly
+./banana/deploy.ps1 -Device $Device -Identity $Identity -Publish
+ssh -i $Identity $Device 'sh /data/roms/ports/OpenSK.sh --check'
+```
+
+`-DataOnly` 仅从 `local/data` 增量安装转换包、菜单和清单。普通更新只需重新构建，再运行带 `-Publish` 的命令。传输文件先进入独立暂存目录，逐个校验后替换。安装脚本拒绝正在运行的 OpenSK 和同名的非本项目启动器。`--check` 不会切换 GPU。
+
+| 路径 | 用途 |
+| --- | --- |
+| `/data/roms/ports/OpenSK.sh` | 公开入口 |
+| `/data/roms/ports/opensk-banana/` | 独立安装根目录 |
+| `bin/opensk`、`launch.sh` | AArch64 程序和目录内启动脚本 |
+| `data/` | 本人的转换结果 |
+| `saves/`、`test-saves/` | 正式存档和测试存档 |
+| `logs/start.log` | 启动、帧率、任务、存档和驱动日志，超过 2 MiB 后下次启动轮换为 `previous.log` |
+
+入口由 BananaOS 前端启动，前端先释放 DRM 和音频。不要从正在显示菜单的 SSH 会话直接执行图形程序。启动器临时复制可执行文件到 `/tmp`，由设备系统提供的脚本切换 GPU 并监护。正常退出或收到终止信号后恢复 Panfrost 和启动时的调频策略，菜单返回后再由前端切回省电模式。
+
+原版工程、原版菜单入口和存档互不依赖。要撤下本移植版，可在退出后将 `OpenSK.sh` 移出 Ports 并保留安装目录和存档。重新部署不会删除正式存档。
+
+## 复测与排障
+
+1. 退出游戏回到系统菜单。可以先执行以下无画面检查，在测试存档目录中加载游戏逻辑、运行 120 帧，不会接管显示、音频或切换 GPU。无画面模式的速度不能用作游戏帧率。
+
+   ```powershell
+   ssh -i $Identity $Device 'cd /data/roms/ports/opensk-banana && OSK_HEADLESS=1 OSK_TEST=1 sh launch.sh 120 && tail -8 logs/start.log'
+   ```
+
+2. 需要对比帧率时，运行下面的第一条 SSH 命令，随后从 **Ports → OpenSK** 启动一次。等约 267 秒自动返回菜单，再下载日志。第二组同样操作。两轮都保持上屏原生 640×480、同一套数据和音频设置，不碰摇杆或按键。每次启动会消耗一个标记，测试使用 `test-saves/`。正常的下一次启动会返回主菜单。
+
+   ```powershell
+   ssh -i $Identity $Device 'echo serial >/run/opensk-banana-benchmark'
+   # 在设备上启动一次，等返回系统菜单后再执行下一行
+   scp.exe -O -i $Identity "${Device}:/data/roms/ports/opensk-banana/logs/start.log" local/serial.log
+
+   ssh -i $Identity $Device 'echo parallel >/run/opensk-banana-benchmark'
+   # 再次启动并等返回系统菜单
+   scp.exe -O -i $Identity "${Device}:/data/roms/ports/opensk-banana/logs/start.log" local/parallel.log
+
+   python banana/report.py local/serial.log local/parallel.log
+   python banana/report.py --start 147 --end 211 local/serial.log local/parallel.log
+   ```
+
+3. 查看最后一段日志的 `run mode=intro`、`capture=0`、`audio=1` 和 `test=1`。串行应有 `serial=1`，默认并行应有 `serial=0`。如已写入标记但希望取消，退出游戏后执行 `ssh -i $Identity $Device 'rm -f /run/opensk-banana-benchmark'`。
+4. 如画面异常，先检查 `scanout: DRM PRIME`、`DSI-2`、`DSI-1` 和 `input:`。PRIME 导入失败会回退到 CPU 拷贝，速度会降低。启动器还支持设置 `OSK_COPY=1` 强制回退、`OSK_MUTE=1` 禁用音频、`OSK_INPUT_TRACE=1` 记录按键。仅将调试选项设在本机测试环境，测试后恢复入口。
+5. 每次返回后检查日志末尾的退出码和驱动恢复记录。两块屏幕应显示 `enabled`，Panfrost 已载入，临时的 Mali 模块和占用标记消失。若仍被占用，先检查是否有程序运行，避免手工强卸驱动或清除占用标记。
+
+   ```powershell
+   ssh -i $Identity $Device 'tail -6 /data/roms/ports/opensk-banana/logs/start.log; cat /sys/class/drm/card*-DSI-*/enabled /sys/class/devfreq/fde60000.gpu/governor; test -d /sys/module/panfrost && test ! -d /sys/module/mali_kbase && test -c /dev/dri/renderD128 && test ! -e /run/peel-gpu && test ! -e /run/opensk-banana && echo GPU-OK'
+   ```
+
+## 移植范围
+
+- 保留上游的世界流送、动画、脚本、任务、存档与菜单逻辑。平台接入点为 `banana/main.c` 和 `banana/session.c`。Vita 的渲染后端仍由原构建目标选用。
+- `vk.c`、`display.c` 负责 Vulkan 离屏渲染、DMA-BUF 导入和 KMS 三缓冲翻页。两套命令池和上传缓冲允许 CPU 准备下一帧时 GPU 执行上一帧。完成栅栏之后再回收旧贴图、顶点和界面资源。上屏每一帧来自实际渲染，没有插帧。
+- `texture.c` 解码矩形 Morton 排列和 BC1 至 BC5 等格式。世界、蒙皮人物、分层地形、雾、部分光源、粒子、火焰和菜单使用移植版着色器。天空、水面、特效、光照和后处理经过简化，未实现完整阴影与折射。部分网格和材质仍会跳过。
+- 真机验证覆盖主菜单、新游戏、马车、角色创建和命名、龙袭击、海尔根恢复控制（MQ101 阶段 160）、移动、快速存读档、重新启动后继续、物品预览、世界及局部地图、下屏日志按钮和退出。音频确认了 ALSA 48 kHz 双声道和非静音数据块，未做人工听音验收。
+- 本次只测试了开场和上述界面。后续任务、长期存档、其他设备和其他语言没有完整验证。请使用移植版自己的存档，不要导入 PC 版存档或安装 PC 版 Mod。
+
+## 真机性能记录
+
+第一轮使用同一份开发版程序（SHA-256 前 12 位 `9c6a284c90ca`）做串行和并行对照。两轮开启游戏音频，使用 DRM PRIME，关闭抓帧。取每轮开场后第 60 到 258 秒的相同时间段。均值按累计渲染帧数除以时间计算，在两侧采样点间线性插值。其余统计来自区间内 97 个完整报告窗口，每个约两秒。
+
+| 提交方式 | 平均 FPS | 最低窗口 | P10 | 中位数 | 最高窗口 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 串行 | 26.26 | 22.33 | 23.12 | 25.36 | 33.29 |
+| CPU 与 GPU 并行 | 35.47 | 29.24 | 31.12 | 33.82 | 47.07 |
+
+并行平均帧率增加 35.1%。取第 147 到 211 秒，平均为 25.48 和 34.45 FPS。两轮退出码为 0，恢复了 Panfrost。并行消除了部分等待，日志中每帧提交与等待合计的窗口中位数由 28.76 ms 降到 16.16 ms。该值包含 CPU 等待栅栏和提交命令的开销，不能直接当作 GPU 渲染耗时。
+
+这些结果只对应 RG DS 上的 OpenSK 开场。最慢窗口是区间帧率，无法描述单帧卡顿。场景脚本、流送和温度会造成波动。

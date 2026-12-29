@@ -1,0 +1,121 @@
+#!/bin/sh
+# BananaOS runs this script with the front end's DRM handles released.
+set -eu
+base=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+exe=bin/opensk
+case "$base" in
+    */opensk-banana/.deploying)
+        [ "${1:-}" = --check ] || exit 2
+        root=${base%/*}
+        exe=.deploying/opensk
+        ;;
+    */opensk-banana) root=$base ;;
+    *) root=$base/opensk-banana ;;
+esac
+cd "$root"
+mkdir -p logs saves
+check=0
+if [ "${1:-}" = --check ]; then
+    check=1
+else
+    if [ -s logs/start.log ] && [ "$(stat -c %s logs/start.log)" -ge 2097152 ]; then
+        mv -f logs/start.log logs/previous.log
+    fi
+    exec >>logs/start.log 2>&1
+    date -u
+fi
+fail() { echo "OpenSK: $*" >&2; exit 2; }
+[ "$(uname -m)" = aarch64 ] || fail 'expected AArch64'
+[ -c /dev/dri/card0 ] && [ -d /sys/module/panfrost ] || fail 'Panfrost/DRM unavailable'
+[ ! -e /run/peel-gpu ] || fail 'GPU already owned'
+[ ! -e /run/opensk-banana ] || fail 'another OpenSK instance or stale lock'
+[ "$check" -eq 1 ] || [ ! -e .deploying ] || fail 'install in progress'
+helper=/data/store/apps/peel3ds/runtime/vulkan.sh
+for file in "$exe" "$helper" data/opensk_manifest.txt data/meshes.osk data/textures.osk \
+    data/world_tamriel.osk data/records.osk data/scripts.osk data/quest_ai.osk data/chargen.osk \
+    data/actors.osk data/anims.osk data/startmenu.oswz data/messagebox.oswz; do
+    [ -s "$file" ] || fail "missing $file"
+done
+# The upstream completeness flag includes optional voice and music packs.
+# Validate our required formats and the sizes of the files actually converted.
+manifest=data/opensk_manifest.txt
+for fmt in 'records 26' 'scripts 3' 'world 3' 'meshes 8' 'ui 9' 'physics 6'; do
+    grep -qx "format $fmt" "$manifest" || fail "expected $fmt"
+done
+if [ "$check" -eq 1 ]; then
+    count=0
+    while read -r tag name bytes; do
+        [ "$tag" = file ] || continue
+        case "$name" in *[!a-zA-Z0-9_.-]*|.*|*..*) fail 'unexpected filename in manifest' ;; esac
+        case "$name" in *.osk|*.oswf|*.oswz) ;; *) fail "unexpected format $name" ;; esac
+        [ -s "data/$name" ] && [ "$(stat -c %s "data/$name")" = "$bytes" ] || fail "check data/$name"
+        count=$((count + 1))
+    done < "$manifest"
+    [ "$count" -gt 0 ] || fail 'empty file list'
+    echo "OpenSK: $count files from the upstream manifest checked"
+fi
+rt=$(sh "$helper" pick) || fail "Vulkan runtime: $rt"
+[ -s "$rt/lib/libvulkan.so.1" ] && [ -s "$rt/lib/mali.json" ] || fail 'incomplete Vulkan runtime'
+gov=/sys/class/devfreq/fde60000.gpu/governor
+before=$(cat "$gov")
+if [ "$check" -eq 1 ]; then echo "OpenSK: preflight OK ($before)"; exit 0; fi
+work=$(mktemp -d /tmp/opensk.XXXXXX)
+child=
+finish(){
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" || true
+    fi
+    if [ "$(cat /run/peel-gpu 2>/dev/null || true)" = "$$" ]; then
+        sh "$helper" restore || echo "GPU restore failed"
+    fi
+    rm -f "$work/opensk"
+    rmdir "$work"
+    if [ "$(cat /run/opensk-banana 2>/dev/null || true)" = "$$" ]; then rm -f /run/opensk-banana; fi
+    if [ -d /sys/module/panfrost ] && [ ! -d /sys/module/mali_kbase ] &&
+       [ -c /dev/dri/renderD128 ] && [ "$(cat "$gov")" = "$before" ]; then
+        echo "OpenSK: restored panfrost $before"
+    else
+        echo "OpenSK: check GPU state"; exit 3
+    fi
+}
+trap finish EXIT
+trap 'exit 143' HUP INT TERM
+( set -C; echo "$$" >/run/opensk-banana ) || fail 'OpenSK launch collision'
+[ ! -e .deploying ] || fail 'install in progress'
+# Optional single run requested from SSH. The profile is data, never shell code.
+profile=/run/opensk-banana-benchmark
+if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
+    mode=$(cat "$profile")
+    rm -f "$profile"
+    case "$mode" in
+        serial) export OSK_SERIAL=1 ;;
+        parallel) export OSK_SERIAL=0 ;;
+        *) fail 'unknown benchmark mode' ;;
+    esac
+    export OSK_MODE=intro OSK_TEST=1 OSK_SECONDS=267 OSK_CAPTURE=0
+fi
+cp "$exe" "$work/opensk"
+chmod 700 "$work/opensk"
+export OSK_DATA="$root/data/" LD_LIBRARY_PATH="$rt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export SDL_AUDIODRIVER=alsa SDL_VIDEODRIVER=dummy SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1
+export VK_ICD_FILENAMES="$rt/lib/mali.json" VK_DRIVER_FILES="$rt/lib/mali.json"
+if [ "${OSK_HEADLESS:-0}" != 1 ]; then
+    setsid sh "$helper" watch "$$" </dev/null >/dev/null 2>&1 &
+    sh "$helper" load "$rt" "$$"
+    [ -c /dev/mali0 ]
+    for node in /sys/class/input/event*; do
+        case "$(readlink -f "$node/device")" in
+            *"${BANANA_TOUCH:-fe5e0000.i2c}"*) export OSK_TOUCH="/dev/input/${node##*/}"; break ;;
+        esac
+    done
+fi
+"$work/opensk" "$@" &
+child=$!
+rc=0
+wait "$child" || rc=$?
+child=
+echo "OpenSK status=$rc"
+exit "$rc"

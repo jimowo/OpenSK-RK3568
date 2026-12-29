@@ -1,0 +1,443 @@
+#include "render.h"
+#include "pipeline.h"
+#include "texture.h"
+#include "gfx/gfx_alloc.h"
+#include "gfx/gfx_sort.h"
+#include "world/synth_mesh.h"
+#include <osk/mesh_cells.h>
+#include <math.h>
+
+typedef struct Geometry {
+    u32 node, base;
+} Geometry;
+typedef struct Resident {
+    struct Resident *next;
+    int texture;
+    union {
+        Geometry mesh;
+        Image image;
+    };
+} Resident;
+static Resident *retired[FRAME_SLOTS];
+static int recording;
+static u32 submitted;
+static Buffer geometry, scene[FRAME_SLOTS], bones[FRAME_SLOTS];
+static GfxRange arena;
+static GfxRangeNode nodes[32768];
+static u32 bone_tail, fx_tail;
+static Buffer dynamic[FRAME_SLOTS];
+static Image white;
+RenderStats stats;
+void overlay_open(void);
+void overlay_close(void);
+void overlay_collect(void);
+void overlay_begin(void);
+void overlay_end(void);
+VkImageView blank(void) {
+    return white.view;
+}
+
+void render_open(void) {
+    vk_open();
+    for (int i = 0; i < FRAME_SLOTS; i++) {
+        dynamic[i] = vk_buffer(2 << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        scene[i] = vk_buffer(sizeof(Scene), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        bones[i] = vk_buffer(4 << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    }
+    geometry = vk_buffer(128 << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    gfx_range_init(&arena, geometry.size, nodes, OSK_ARRAY_COUNT(nodes));
+    pipes_open(scene, bones);
+    overlay_open();
+}
+static void release(Resident *r) {
+    if (r->texture)
+        vk_drop_image(&r->image);
+    else
+        gfx_range_free(&arena, r->mesh.node);
+    free(r);
+}
+void render_drop(Payload *p) {
+    Resident *r = p->resident;
+    if (!r)
+        return;
+    p->resident = NULL;
+    if (!vk.pending && !recording) {
+        release(r);
+        return;
+    }
+    /* Between frames the current slot is the one still executing. The engine
+     * may retire CPU handles immediately, but their storage lives to the fence. */
+    r->next = retired[vk.slot];
+    retired[vk.slot] = r;
+}
+static u32 geom(Payload *p) {
+    Resident *r = p->resident;
+    if (!r) {
+        r = calloc(1, sizeof *r);
+        if (!r)
+            return GFX_NONE;
+        r->mesh.node = gfx_range_alloc(&arena, p->bytes, 16, &r->mesh.base);
+        if (r->mesh.node == GFX_NONE) {
+            free(r);
+            return GFX_NONE;
+        }
+        memcpy(geometry.map + r->mesh.base, p->data, p->bytes);
+        p->resident = r;
+    }
+    return r->mesh.base;
+}
+static u32 dim(u32 x, u32 mip) {
+    return x >> mip ? x >> mip : 1;
+}
+static VkImageView tex(u32 h) {
+    Payload *p = payload(h);
+    if (!p)
+        return white.view;
+    const OskTextureHeader *t = (void *)p->data;
+    if (t->magic != OSK_TEXTURE_MAGIC || (t->flags & OSK_TEXF_CUBE))
+        return white.view;
+    if (p->resident)
+        return ((Resident *)p->resident)->image.view;
+    u32 first = p->first_mip;
+    while (first + 1 < t->mip_count && (dim(t->width, first) > 512 || dim(t->height, first) > 512))
+        first++;
+    const u32 w = dim(t->width, first), height = dim(t->height, first);
+    u32 start = OSK_ALIGN_UP(vk.written, 16u), end = start, levels = 0;
+    for (u32 i = first; i < t->mip_count; i++) {
+        u32 width = dim(t->width, i), rows = dim(t->height, i);
+        u64 offset = (u64)t->data_offset + t->mip_offset[i] - t->mip_offset[p->first_mip];
+        if (offset >= p->bytes || (u64)width * rows * 4 + end > vk.staging.size || t->layout == OSK_TEX_LAYOUT_TILED)
+            break;
+        if (!pixels_decode((u32 *)(vk.staging.map + end), p->data + offset, p->bytes - offset, width, rows, t->format,
+                           t->layout == OSK_TEX_LAYOUT_SWIZZLED))
+            break;
+        end += width * rows * 4;
+        levels++;
+        if (width == 1 && rows == 1)
+            break;
+    }
+    if (levels) {
+        Resident *im = calloc(1, sizeof *im);
+        if (im && vk_upload(&im->image, w, height, levels, start)) {
+            im->texture = 1;
+            p->resident = im;
+            stats.textures++;
+            return im->image.view;
+        }
+        free(im);
+    }
+    stats.misses++;
+    return white.view;
+}
+static void copy3(float d[4], const float *v, float w) {
+    memcpy(d, v, 3 * sizeof(float));
+    d[3] = w;
+}
+static void camera(const OskFrameView *v) {
+    Scene s = {0};
+    for (int j = 0; j < 4; ++j) {
+        const float *a = v->view_proj + j * 4;
+        copy3(s.vp + j * 4, a,
+              a[3] + (double)a[0] * v->cam_pos[0] + (double)a[1] * v->cam_pos[1] + (double)a[2] * v->cam_pos[2]);
+    }
+    /* Narrow the original horizontal field on the 4:3 panel. Culling remains conservative. */
+    float aspect = fabsf(v->proj[5] / v->proj[0]);
+    if (v->world_map && !v->local_map) {
+        /* The map markers are projected by the 960 x 544 movie. */
+        for (int j = 4; j < 8; j++)
+            s.vp[j] *= 544.f / 720.f;
+    } else if (!v->local_map && aspect > 1.33f && aspect < 2.5f) {
+        for (int j = 0; j < 4; ++j)
+            s.vp[j] *= aspect * .75f;
+    }
+    copy3(s.eye, v->cam_pos, v->time_seconds);
+    copy3(s.sun_dir, v->sun_dir, 0);
+    copy3(s.sun, v->sun_color, 0);
+    copy3(s.ambient, v->ambient_color, 0);
+    copy3(s.fog, v->fog_color, v->fog_near);
+    copy3(s.sky, v->env_valid ? v->sky_color[0] : v->fog_color, fmaxf(v->fog_near + 1, v->fog_far));
+    copy3(s.horizon, v->env_valid ? v->sky_color[1] : v->fog_color, v->fog_max);
+    copy3(s.right, v->view, 1.33333f / fmaxf(.1f, v->proj[5]));
+    copy3(s.up, v->view + 4, 1.f / fmaxf(.1f, v->proj[5]));
+    for (int j = 0; j < 3; ++j) {
+        s.forward[j] = -v->view[8 + j];
+        s.ambient[j] = fmaxf(s.ambient[j], v->interior ? .16f : .22f);
+    }
+    for (u32 i = 0; i < 4 && i < v->point_light_count; i++) {
+        const float *l = v->point_lights[i];
+        for (int j = 0; j < 3; j++)
+            s.lamps[i * 2][j] = l[j] - v->cam_pos[j];
+        s.lamps[i * 2][3] = 1.f / fmaxf(1.f, l[3] * l[3]);
+        copy3(s.lamps[i * 2 + 1], l + 4, 0);
+    }
+    memcpy(scene[vk.slot].map, &s, sizeof s);
+}
+static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *it) {
+    if (!it->bones || !(m->flags & OSK_MESH_F_SKINNED) || !fits(p, m->reserved[0], 1, sizeof(OskSkinHeader)))
+        return 0;
+    const OskSkinHeader *sk = (void *)(p->data + m->reserved[0]);
+    if (sk->magic != OSK_SKIN_MAGIC || !fits(p, sk->palette_offset, m->submesh_count, sizeof(OskSkinSubmesh)))
+        return 0;
+    const OskSkinSubmesh *ss = (void *)(p->data + sk->palette_offset);
+    u32 n = ss[it->submesh].palette_count;
+    if (n > OSK_SKIN_MAX_PALETTE || !n || bone_tail + n * 48 > bones[vk.slot].size)
+        return 0;
+    u32 slot = bone_tail / 16 + 1;
+    memcpy(bones[vk.slot].map + bone_tail, it->bones, n * 48);
+    bone_tail += n * 48;
+    stats.skinned++;
+    return slot;
+}
+
+static u32 unorm8(float x) {
+    return (u32)(255.f * fminf(fmaxf(x, 0), 1) + 0.5f);
+}
+static int draw(const OskFrameView *v, const OskDrawItem *it) {
+    Payload *p = payload(it->mesh);
+    if (!p)
+        return 0;
+    const OskMeshHeader *m = (void *)p->data;
+    if (m->magic != OSK_TERRAIN_MAGIC && m->magic != OSK_MESH_MAGIC)
+        return 0;
+    Params pc = {.model = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
+    if (it->world)
+        memcpy(pc.model, it->world, 48);
+    for (int j = 0; j < 3; j++)
+        pc.model[4 * j + 3] -= v->cam_pos[j];
+    u32 base = geom(p);
+    if (base == GFX_NONE)
+        return 0;
+    VkDeviceSize offsets[2] = {0};
+    VkImageView views[5] = {white.view, white.view, white.view, white.view, white.view};
+    VkBuffer streams_buf[2] = {geometry.buffer, geometry.buffer}, index_buf = geometry.buffer;
+    u32 io, count, streams = 1, clamp = 0, instances = 1;
+    OskMeshLodRange runs[16];
+    u32 nr = 0;
+    if (m->magic == OSK_TERRAIN_MAGIC) {
+        const OskTerrainHeader *t = (void *)p->data;
+        if (it->submesh >= 4)
+            return 0;
+        const OskTerrainQuad *q = &t->quad[it->submesh];
+        copy3(pc.scale, t->pos_scale, 0);
+        copy3(pc.bias, t->pos_bias, 1);
+        offsets[0] = base + q->vertex_offset;
+        offsets[1] = base + q->weight_offset;
+        streams = 2;
+        io = base + t->index_offset;
+        count = t->index_count;
+        for (u32 i = 0; i < 5; i++)
+            views[i] = tex(p->layers[it->submesh][i]);
+        pipes_bind(OSK_VF_TERRAIN, SOLID);
+        stats.land++;
+    } else {
+        if (it->submesh >= m->submesh_count || m->vertex_format < 1 || m->vertex_format > 3)
+            return 0;
+        const OskSubmesh *sub = (const OskSubmesh *)(p->data + m->submesh_offset) + it->submesh;
+        const OskMaterial *mat = (const OskMaterial *)(p->data + m->material_offset) + sub->material;
+        u32 synth = m->vertex_format == OSK_VF_STATIC ? osk_synth_kind(m) : 0;
+        if (mat->flags & (OSK_MAT_REFRACTION | OSK_MAT_SKY) || mat->shader_class == OSK_SHADER_SKY ||
+            (!(mat->flags & OSK_MAT_EFFECT) && mat->diffuse_key && mat->diffuse_key == mat->normal_key))
+            return 0;
+        offsets[0] = base + m->vertex_offset + sub->vertex_first * m->vertex_stride;
+        io = base + m->index_offset + sub->index_first * 2;
+        count = sub->index_count;
+        int type = m->vertex_format;
+        if (synth == OSK_SYNTH_PARTICLE || synth == OSK_SYNTH_RIBBON) {
+            const OskParticleDraw *d = it->particles;
+            if (!d)
+                return 0;
+            Buffer *buf = &dynamic[vk.slot];
+            u32 at = OSK_ALIGN_UP(fx_tail, 16u);
+            if (synth == OSK_SYNTH_PARTICLE) {
+                if (!d->inst || !d->count || at + 32ull * d->count > buf->size)
+                    return 0;
+                type = PARTICLE;
+                instances = d->count;
+                streams = 2;
+                streams_buf[1] = buf->buffer;
+                offsets[1] = at;
+                fx_tail = at + 32 * instances;
+                memcpy(buf->map + at, d->inst, 32 * instances);
+                stats.particles += instances;
+            } else {
+                size_t vb = (size_t)d->nverts * sizeof(OskSynthVert), ib = 2ull * d->nidx;
+                if (!d->verts || !d->idx || !vb || !ib || at + vb + ib > buf->size)
+                    return 0;
+                offsets[0] = at;
+                io = at + vb;
+                streams_buf[0] = index_buf = buf->buffer;
+                count = d->nidx;
+                memcpy(buf->map + at, d->verts, vb);
+                memcpy(buf->map + io, d->idx, ib);
+                fx_tail = io + ib;
+            }
+        }
+        int cut = (mat->flags & OSK_MAT_ALPHA_TEST) || it->pass == OSK_PASS_ALPHA_TEST;
+        int blend = (mat->flags & OSK_MAT_ALPHA_BLEND) || it->pass >= OSK_PASS_WATER;
+        copy3(pc.scale, m->pos_scale, cut ? mat->alpha_ref / 255.f : -1.f);
+        copy3(pc.bias, m->pos_bias, mat->alpha);
+        memcpy(pc.uv, mat->uv_scale, 8);
+        memcpy(pc.uv + 2, mat->uv_offset, 8);
+        pc.flags[0] = mat->flags;
+        if (m->vertex_format == OSK_VF_SKINNED)
+            pc.flags[1] = palette(p, m, it);
+        pc.flags[2] = synth;
+        if (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_HAIR)
+            memcpy(&pc.flags[3], it->actor_tint, 4);
+        pc.extra[3] = mat->env_scale;
+        if (mat->flags & OSK_MAT_EFFECT) {
+            float influence = (v->env_valid && (mat->flags & OSK_MAT_EFFECT_LIT)) ? mat->effect_lighting / 255.f : 0.f;
+            pc.extra[3] = mat->emissive[3] > 0 ? mat->emissive[3] : 1.f;
+            for (int j = 0; j < 3; j++)
+                pc.extra[j] = mat->emissive[j] * (1.f + influence * (v->effect_light[j] - 1.f));
+            if (mat->flags & OSK_MAT_EFFECT_FALLOFF) {
+                const float *s = mat->specular;
+                pc.flags[3] =
+                    unorm8(.5f + .5f * s[0]) | unorm8(.5f + .5f * s[1]) << 8 | unorm8(s[2]) << 16 | unorm8(s[3]) << 24;
+            }
+        } else if (mat->flags & OSK_MAT_GLOW)
+            for (int j = 0; j < 3; ++j)
+                pc.extra[j] = mat->emissive[j] * mat->emissive[3];
+        const OskMaterialTextures *bind = &p->materials[sub->material];
+        if (it->tint[3] && (mat->flags & (OSK_MAT_EFFECT | OSK_MAT_GLOW))) {
+            for (int j = 0; j < 3; j++)
+                pc.extra[j] *= it->tint[j] / 255.f;
+            pc.bias[3] *= it->tint[3] / 255.f;
+        }
+        if (type == PARTICLE && (mat->flags & OSK_MAT_PALETTE_COLOR))
+            pc.extra[3] *= pc.model[0];
+        views[0] = tex(bind->diffuse);
+        if (mat->flags & OSK_MAT_GLOW)
+            views[2] = tex(bind->glow);
+        if (mat->flags & (OSK_MAT_PALETTE_COLOR | OSK_MAT_PALETTE_ALPHA)) {
+            if (!bind->env)
+                return 0;
+            views[1] = tex(bind->env);
+        }
+        if (it->lod && it->lod_cell_mask && p->cells) {
+            u32 skipped = 0;
+            nr = osk_mesh_cell_runs(p->cells + it->submesh, it->lod_cell_mask, runs, &skipped);
+            if (!nr)
+                return 1;
+            io = base + m->index_offset;
+        } else if (it->lod && (it->lod_cut || it->lod_cell_mask)) {
+            const OskLodCut *c = it->lod_cut;
+            u32 mask = it->lod_cell_mask;
+            if (c)
+                for (u32 r = 0; r < 4; r++)
+                    mask |= (u32)c->rows[r] << (r * 4);
+            pc.flags[3] = mask;
+            pc.flags[2] = 64;
+            pc.extra[0] = c ? c->origin[0] : (it->world ? it->world[3] : 0);
+            pc.extra[1] = c ? c->origin[1] : (it->world ? it->world[7] : 0);
+            pc.extra[2] = c ? c->inv_cell : 1.f / 4096.f;
+        }
+        clamp = !!mat->clamp_mode;
+        pipes_bind(type, blend ? (mat->blend_dst == 0 ? ADD : ALPHA) : SOLID);
+    }
+    pipes_textures(views, clamp);
+    pipes_push(&pc);
+    vkCmdBindVertexBuffers(vk.cmd[1], 0, streams, streams_buf, offsets);
+    vkCmdBindIndexBuffer(vk.cmd[1], index_buf, io, VK_INDEX_TYPE_UINT16);
+    if (!nr) {
+        runs[0] = (OskMeshLodRange){0, count};
+        nr = 1;
+    }
+    for (u32 i = 0; i < nr; ++i) {
+        vkCmdDrawIndexed(vk.cmd[1], runs[i].index_count, instances, runs[i].index_first, 0, 0);
+        stats.draws++;
+        stats.triangles += instances * (runs[i].index_count / 3);
+    }
+    return 1;
+}
+void render_start(void) {
+    stats = (RenderStats){0};
+    bone_tail = fx_tail = 0;
+    vk_begin();
+    recording = 1;
+    pipes_begin();
+    if (!white.image) {
+        memset(vk.staging.map, 255, 4);
+        if (!vk_upload(&white, 1, 1, 1, 0))
+            exit(4);
+    }
+    overlay_begin();
+}
+void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp_count) {
+    camera(v);
+    if ((!v->interior && v->sky_mode != OSK_SKY_NONE) || v->sky_mode == OSK_SKY_INDOORS) {
+        pipes_bind(SKY, SOLID);
+        vkCmdDraw(vk.cmd[1], 3, 1, 0, 0);
+    }
+    static u64 keys[2][OSK_SORT_MAX];
+    static u16 order[2][OSK_SORT_MAX];
+    u32 n = 0;
+    for (u32 j = 0; j < list->count && j < OSK_SORT_MAX; j++) {
+        if (j >= fp && j - fp < fp_count)
+            continue;
+        order[0][n] = j;
+        keys[0][n++] = list->items[j].sort_key;
+    }
+    int side = n ? osk_sort_keys(keys[0], keys[1], order[0], order[1], n) : 0;
+    for (u32 j = 0; j < n; j++)
+        if (!draw(v, &list->items[order[side][j]]))
+            stats.skipped++;
+    if (fp_count && fp < list->count) {
+        VkClearAttachment clear = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue.depthStencil = {1, 0}};
+        VkClearRect rect = {.rect = {{0, 0}, {WIDTH, HEIGHT}}, .layerCount = 1};
+        vkCmdClearAttachments(vk.cmd[1], 1, &clear, 1, &rect);
+        for (u32 j = fp; j < list->count && j - fp < fp_count; j++)
+            if (!draw(v, &list->items[j]))
+                stats.skipped++;
+    }
+}
+/* The map movie embeds a second camera between its background and pins.
+ * Flush earlier 2D commands, draw the actual world inside the movie bounds,
+ * then restore the whole panel for the foreground and controls. */
+void render_map_inset(const OskAppFrame *frame, const SwfQuad *q) {
+    const float k = WIDTH / 960.f;
+    int x = (int)fmaxf(0, roundf(q->x[0] * k));
+    int y = (int)fmaxf(0, roundf((q->y[0] + 88) * k));
+    int right = (int)fminf(WIDTH, roundf(q->x[2] * k));
+    int bottom = (int)fminf(HEIGHT, roundf((q->y[2] + 88) * k));
+    if (right <= x || bottom <= y)
+        return;
+    overlay_end();
+    pipes_viewport(x, y, right - x, bottom - y);
+    render_world(&frame->view, &frame->draws, 0, 0);
+    pipes_viewport(0, 0, WIDTH, HEIGHT);
+}
+static void retire_slot(u32 slot) {
+    while (retired[slot]) {
+        Resident *r = retired[slot];
+        retired[slot] = r->next;
+        release(r);
+    }
+}
+const u32 *render_wait(void) {
+    const u32 *out = vk_finish();
+    if (out) {
+        retire_slot(submitted);
+        overlay_collect();
+    }
+    return out;
+}
+void render_submit(void) {
+    overlay_end();
+    submitted = vk.slot;
+    vk_submit();
+    recording = 0;
+}
+void render_close(void) {
+    overlay_close();
+    pipes_close();
+    vk_drop_image(&white);
+    vk_drop_buffer(&geometry);
+    for (int i = 0; i < FRAME_SLOTS; i++) {
+        retire_slot(i);
+        vk_drop_buffer(dynamic + i);
+        vk_drop_buffer(scene + i);
+        vk_drop_buffer(bones + i);
+    }
+    vk_close();
+}

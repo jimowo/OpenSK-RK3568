@@ -1,0 +1,22 @@
+#pragma once
+#include "assets.h"
+#include "app/app.h"
+#include "swf/swf.h"
+
+void render_open(void);
+void render_drop(Payload *p);
+void render_start(void);
+void render_world(const OskFrameView *v, const OskDrawList *list, u32 first_person, u32 fp_count);
+void render_map_inset(const OskAppFrame *frame, const SwfQuad *q);
+void render_submit(void);
+const u32 *render_wait(void);
+void render_close(void);
+int ui_image(const SwfImage *im);
+void ui_free(int id);
+void ui_poly(int id, const SwfQuad *q);
+void ui_rect(float x, float y, float w, float h, u32 color);
+void overlay_text(void *unused, int x, int y, u32 color, const char *text);
+typedef struct RenderStats {
+    u32 draws, triangles, skinned, particles, land, textures, skipped, quads, misses;
+} RenderStats;
+extern RenderStats stats;
