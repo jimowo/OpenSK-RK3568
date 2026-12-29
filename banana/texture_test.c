@@ -1,11 +1,36 @@
 /* Synthetic texture vectors only. Little-endian, same byte order as the RG DS. */
 #include "texture.h"
+#include "terrain.h"
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 int main(void) {
+    u16 idx[480];
+    int area = 0, edges[289][289] = {0};
+    assert(terrain_indices(idx) == 480);
+    for (int j = 0; j < 480; j += 3) {
+        int a = idx[j], b = idx[j + 1], c = idx[j + 2];
+        assert(a < 289 && b < 289 && c < 289);
+        int twice = (b % 17 - a % 17) * (c / 17 - a / 17) - (c % 17 - a % 17) * (b / 17 - a / 17);
+        assert(twice > 0);
+        area += twice;
+        edges[a][b]++;
+        edges[b][c]++;
+        edges[c][a]++;
+    }
+    assert(area == 512);
+    int border = 0;
+    for (int a = 0; a < 289; a++)
+        for (int b = 0; b < 289; b++) {
+            if (edges[a][b] && !edges[b][a]) {
+                assert(((a % 17 == 0 || a % 17 == 16) && (a - b == 17 || b - a == 17)) ||
+                       ((a / 17 == 0 || a / 17 == 16) && a / 17 == b / 17 && (a - b == 1 || b - a == 1)));
+                border++;
+            }
+        }
+    assert(border == 64);
     u32 out[20];
     u8 b[16] = {0x00, 0xf8, 0x1f, 0x00, 0xe4}; /* red, blue, two blends */
     assert(pixels_decode(out, b, 8, 4, 4, OSK_TEX_UBC1, 1));

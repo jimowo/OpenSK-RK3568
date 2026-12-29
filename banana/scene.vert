@@ -12,6 +12,8 @@ layout(location=3) in vec2 uv0;
 #ifdef SKIN
 layout(location=4) in uvec4 indices;
 layout(location=5) in vec4 boneWeights;
+#endif
+#ifndef LAND
 layout(set=0,binding=1,std430) readonly buffer Bones { vec4 rows[]; } skin;
 #endif
 layout(location=0) out vec2 uv;
@@ -40,8 +42,15 @@ void main() {
         p=pos; n=norm;
     }
 #endif
-    vec3 wp=affine(pc.model[0],pc.model[1],pc.model[2],vec4(p,1));
-    n=affine(pc.model[0],pc.model[1],pc.model[2],vec4(n,0));
+    vec4 a0=pc.model[0],a1=pc.model[1],a2=pc.model[2];
+#if !defined(SKIN) && !defined(LAND)
+    if (pc.flags.y!=0u) {
+        uint start=pc.flags.y-1u+3u*uint(gl_InstanceIndex);
+        a0=skin.rows[start];a1=skin.rows[start+1u];a2=skin.rows[start+2u];
+    }
+#endif
+    vec3 wp=affine(a0,a1,a2,vec4(p,1));
+    n=affine(a0,a1,a2,vec4(n,0));
     n*=inversesqrt(max(dot(n,n),0.000001));
     uint flags=pc.flags.x;
     float sun=1.0;
@@ -78,6 +87,7 @@ void main() {
     vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,f.sunDir.xyz))*sun;
 #ifndef SUN_ONLY
     for(int i=0;i<4;i++){
+        if(float(i)>=f.sunDir.w) break;
         vec4 lamp=f.lamps[i*2];
         vec3 delta=lamp.xyz-wp;
         float r2=dot(delta,delta);

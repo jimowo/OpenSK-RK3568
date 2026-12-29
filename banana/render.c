@@ -1,4 +1,5 @@
 #include "render.h"
+#include "terrain.h"
 #include "options.h"
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_meshlod.h"
@@ -28,6 +29,7 @@ static OskMeshLodCache history;
 static int recording, reference, narrow;
 static OskFrustum frustum;
 static u32 submitted;
+static Buffer distant;
 static Buffer geometry, scene[FRAME_SLOTS], bones[FRAME_SLOTS];
 static GfxRange arena;
 static GfxRangeNode nodes[32768];
@@ -49,6 +51,9 @@ void render_open(void) {
     stage = getenv("OSK_STAGE") ? atoi(getenv("OSK_STAGE")) : 0;
     fprintf(stderr, "render stage=%d\n", stage);
     vk_open();
+    distant = vk_buffer(480 * 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    if (terrain_indices((u16 *)distant.map) != 480)
+        exit(4);
     for (int i = 0; i < FRAME_SLOTS; i++) {
         dynamic[i] = vk_buffer(2 << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         scene[i] = vk_buffer(sizeof(Scene), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -165,7 +170,7 @@ static void camera(const OskFrameView *v) {
             osk_frustum_from_matrix(&frustum, s.vp);
     }
     copy3(s.eye, v->cam_pos, v->time_seconds);
-    copy3(s.sun_dir, v->sun_dir, 0);
+    copy3(s.sun_dir, v->sun_dir, stage >= 2 && !reference ? fminf(4, v->point_light_count) : 4);
     copy3(s.sun, v->sun_color, 0);
     copy3(s.ambient, v->ambient_color, 0);
     copy3(s.fog, v->fog_color, v->fog_near);
@@ -276,7 +281,8 @@ static void reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payl
     else
         stats.lod++;
 }
-static int draw(const OskFrameView *v, const OskDrawItem *it) {
+static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem *items, const u16 *order, u32 *at,
+                u32 n) {
     Payload *p = payload(it->mesh);
     if (!p)
         return 0;
@@ -309,6 +315,15 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
         streams = 2;
         io = base + t->index_offset;
         count = t->index_count;
+        int dx = t->grid_x - (int)floorf(v->cam_pos[0] / 4096.f);
+        int dy = t->grid_y - (int)floorf(v->cam_pos[1] / 4096.f);
+        if (stage >= 2 && !v->world_map && !v->local_map && count == 1536 && (abs(dx) >= 2 || abs(dy) >= 2)) {
+            index_buf = distant.buffer;
+            io = 0;
+            count = 480;
+            stats.terrain_lod++;
+            stats.saved += 352;
+        }
         for (u32 i = 0; i < 5; i++)
             views[i] = tex(p->layers[it->submesh][i]);
         pipes_bind(OSK_VF_TERRAIN, SOLID);
@@ -435,6 +450,44 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
         }
         int back = stage && !reference && type != OSK_VF_SKINNED && !synth && !blend && !cut && !it->lod &&
                    !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_EFFECT | OSK_MAT_WATER)) && !mirrored(it->world);
+        /* Only consecutive, opaque, identical ranges can share a draw. Matrices
+         * live in this frame's palette buffer. Skinned, masked LOD and effects
+         * retain their respective draw order and parameters. */
+        if (stage >= 2 && !reference && at && !synth && !blend && !it->lod && it->world &&
+            (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM) &&
+            !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_GLOW | OSK_MAT_WATER)) && mat->shader_class != OSK_SHADER_SKIN &&
+            mat->shader_class != OSK_SHADER_HAIR && !v->world_map && !v->local_map) {
+            Buffer *buf = &bones[vk.slot];
+            while (*at + 1 < n && bone_tail + 96 <= buf->size) {
+                const OskDrawItem *next = items + order[*at + 1];
+                if (next->mesh != it->mesh || next->submesh != it->submesh || next->pass != it->pass || next->lod ||
+                    !next->world || mirrored(it->world) != mirrored(next->world) ||
+                    classify(v, next, m, sub, mat, synth) != lighting)
+                    break;
+                u32 off = base + m->index_offset, num = sub->index_count;
+                RenderStats prev = stats;
+                reduce_mesh(v, next, p, m, mat, &off, &num);
+                if (num == sub->index_count)
+                    off += sub->index_first * 2;
+                if (off != io || num != count) {
+                    stats = prev;
+                    break;
+                }
+                if (instances == 1) {
+                    pc.flags[1] = bone_tail / 16 + 1;
+                    memcpy(buf->map + bone_tail, pc.model, 48);
+                    bone_tail += 48;
+                }
+                float *dst = (float *)(buf->map + bone_tail);
+                memcpy(dst, next->world, 48);
+                for (int k = 0; k < 3; k++)
+                    dst[4 * k + 3] -= v->cam_pos[k];
+                bone_tail += 48;
+                instances++;
+                stats.batched++;
+                (*at)++;
+            }
+        }
         stats.back += back;
         pipes_geometry(type, mode, back);
     }
@@ -483,14 +536,14 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
     }
     int side = n ? osk_sort_keys(keys[0], keys[1], order[0], order[1], n) : 0;
     for (u32 j = 0; j < n; j++)
-        if (!draw(v, &list->items[order[side][j]]))
+        if (!draw(v, &list->items[order[side][j]], list->items, order[side], &j, n))
             stats.skipped++;
     if (fp_count && fp < list->count) {
         VkClearAttachment clear = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue.depthStencil = {1, 0}};
         VkClearRect rect = {.rect = {{0, 0}, {WIDTH, HEIGHT}}, .layerCount = 1};
         vkCmdClearAttachments(vk.cmd[1], 1, &clear, 1, &rect);
         for (u32 j = fp; j < list->count && j - fp < fp_count; j++)
-            if (!draw(v, &list->items[j]))
+            if (!draw(v, &list->items[j], NULL, NULL, NULL, 0))
                 stats.skipped++;
     }
 }
@@ -535,6 +588,7 @@ void render_close(void) {
     overlay_close();
     pipes_close();
     vk_drop_image(&white);
+    vk_drop_buffer(&distant);
     vk_drop_buffer(&geometry);
     for (int i = 0; i < FRAME_SLOTS; i++) {
         retire_slot(i);
