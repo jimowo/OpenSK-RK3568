@@ -1,5 +1,8 @@
 #include "pipeline.h"
 #include "vs_scene.h"
+#include "vs_sun.h"
+#include "vs_skin_sun.h"
+#include "fs_sun.h"
 #include "vs_particle.h"
 #include "vs_land.h"
 #include "vs_skin.h"
@@ -90,12 +93,13 @@ static VkPipeline create(int type, int mode, VkShaderModule vs, VkShaderModule f
                                                      .lineWidth = 1};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    int opaque = mode == SOLID || mode == SUN || mode == SUN_CUT;
     VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                    .depthTestEnable = type != SKY && type != UI,
-                                                   .depthWriteEnable = mode == SOLID && type != SKY,
+                                                   .depthWriteEnable = opaque && type != SKY,
                                                    .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL};
     VkPipelineColorBlendAttachmentState color = {
-        .blendEnable = mode != SOLID,
+        .blendEnable = !opaque,
         .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
         .dstColorBlendFactor = mode == ADD ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
         .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
@@ -190,12 +194,20 @@ void pipes_open(Buffer *scene, Buffer *bones) {
     VkShaderModule fs[] = {MODULE(fs_sky),  MODULE(fs_scene), MODULE(fs_scene), MODULE(fs_scene),
                            MODULE(fs_land), MODULE(fs_ui),    MODULE(fs_scene)};
     for (int i = 0; i < TYPES; i++) {
-        for (int j = 0; j < MODES; j++) {
+        for (int j = 0; j < SUN; j++) {
             if (i == UI && j != ALPHA)
                 continue;
             if ((i == SKY || i == OSK_VF_TERRAIN) && j != SOLID)
                 continue;
             pipes[i][j] = create(i, j, vs[i], fs[i]);
+        }
+        if (i == OSK_VF_STATIC || i == OSK_VF_STATIC_NM || i == OSK_VF_SKINNED) {
+            VkShaderModule cheap = i == OSK_VF_SKINNED ? MODULE(vs_skin_sun) : MODULE(vs_sun);
+            VkShaderModule solid = MODULE(fs_sun);
+            pipes[i][SUN] = create(i, SUN, cheap, solid);
+            pipes[i][SUN_CUT] = create(i, SUN_CUT, cheap, fs[i]);
+            vkDestroyShaderModule(vk.device, cheap, NULL);
+            vkDestroyShaderModule(vk.device, solid, NULL);
         }
         vkDestroyShaderModule(vk.device, vs[i], NULL);
         vkDestroyShaderModule(vk.device, fs[i], NULL);

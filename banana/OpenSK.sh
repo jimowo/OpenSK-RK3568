@@ -90,12 +90,16 @@ profile=/run/opensk-banana-benchmark
 if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     mode=$(cat "$profile")
     rm -f "$profile"
+    export OSK_MODE=intro OSK_TEST=1 OSK_SECONDS=267 OSK_CAPTURE=0
+    export OSK_SERIAL=0 OSK_REFERENCE=0 OSK_VERIFY=0
     case "$mode" in
         serial) export OSK_SERIAL=1 ;;
-        parallel) export OSK_SERIAL=0 ;;
+        parallel) : ;;
+        reference) export OSK_REFERENCE=1 ;;
+        verify) export OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        test) export OSK_MODE=title ;;
         *) fail 'unknown benchmark mode' ;;
     esac
-    export OSK_MODE=intro OSK_TEST=1 OSK_SECONDS=267 OSK_CAPTURE=0
 fi
 cp "$exe" "$work/opensk"
 chmod 700 "$work/opensk"

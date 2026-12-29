@@ -8,6 +8,9 @@ from statistics import median
 FRAME = re.compile(r"^f=(\d+) fps=([0-9.]+).*? draws=(\d+).*? ui=(\d+).*? time=([0-9.]+)", re.M)
 TIMING = re.compile(r"^ms game=(\S+) record=(\S+) submit_wait=(\S+) present=(\S+)", re.M)
 
+VERIFY = re.compile(r"^verify f=(\d+) draws=(\d+)->(\d+) sun=(\d+) changed=(\d+) "
+                    r"above_one=(\d+) max_delta=(\d+)$", re.M)
+
 
 def count_at(points, t):
     for (a, n, *_), (b, m, *_) in zip(points, points[1:]):
@@ -16,11 +19,36 @@ def count_at(points, t):
     raise ValueError("time outside sampled run")
 
 
-def report(path, start, end):
+def last_run(path):
     runs = path.read_text(encoding="utf-8", errors="replace").split("OpenSK BananaOS ")
     if len(runs) < 2:
         raise ValueError("no OpenSK session")
-    log = runs[-1]
+    return runs[-1]
+
+
+def verify(path):
+    log = last_run(path)
+    samples = [tuple(map(int, row)) for row in VERIFY.findall(log)]
+    if not samples or "verify=1" not in log:
+        raise ValueError(f"{path.name}: no paired world renders in last session")
+    if "OpenSK status=0" not in log or "OpenSK: restored panfrost" not in log:
+        raise ValueError(f"{path.name}: no clean exit and GPU restore in last session")
+    if any(a[0] >= b[0] for a, b in zip(samples, samples[1:])):
+        raise ValueError("non-monotonic verification frames")
+    old, new, sun, changed, affected = (sum(row[i] for row in samples) for i in range(1, 6))
+    worst = max(row[6] for row in samples)
+    print(f"{path.name}  {log.splitlines()[0]}  {len(samples)} paired frames")
+    print(f"  draws {old} -> {new}, sun-only {sun}, changed RGB pixels {changed}, "
+          f"above one level {affected}, max channel delta {worst}")
+    return not affected
+
+
+def report(path, start, end):
+    log = last_run(path)
+    if "verify=1" in log:
+        raise ValueError("verification renders cannot measure FPS, use --verify")
+    if "OpenSK status=0" not in log or "OpenSK: restored panfrost" not in log:
+        print(f"Warning: {path.name} lacks a clean exit and GPU restore")
     pts = [(float(t), int(n), float(rate), int(draws), int(ui))
            for n, rate, draws, ui, t in FRAME.findall(log)]
     if not pts or start < pts[0][0] or end > pts[-1][0]:
@@ -55,10 +83,17 @@ def main():
     p.add_argument("logs", type=Path, nargs="+")
     p.add_argument("--start", type=float, default=60)
     p.add_argument("--end", type=float, default=258)
+    p.add_argument("--verify", action="store_true",
+                   help="check paired RGB results instead of measuring FPS")
     a = p.parse_args()
     if not 0 <= a.start < a.end:
         p.error("expected 0 <= start < end")
     try:
+        if a.verify:
+            checks = [verify(path) for path in a.logs]
+            if not all(checks):
+                p.error("pixel difference exceeds one RGB level")
+            return
         results = [report(path, a.start, a.end) for path in a.logs]
     except (OSError, ValueError) as e:
         p.error(str(e))

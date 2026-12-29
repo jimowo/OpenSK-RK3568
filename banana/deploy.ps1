@@ -69,7 +69,7 @@ try {
     }
     if (!(Test-Path "$root/build/opensk" -PathType Leaf)) { throw 'Run banana/build.ps1 first' }
     if ($Publish) {
-        Invoke-Remote ('set -eu; cd '+$remote+'; test ! -L ../OpenSK.sh; if test -e ../OpenSK.sh; then grep -q "^# BananaOS runs this script with the front end" ../OpenSK.sh || grep -q "^# OpenSK private test$" ../OpenSK.sh || { echo "Existing OpenSK.sh is not ours"; exit 1; }; fi')
+        Invoke-Remote ('set -eu; cd '+$remote+'; test ! -L ../OpenSK.sh; if test -e ../OpenSK.sh; then grep -q "^# BananaOS runs this script with the front end" ../OpenSK.sh || { echo "Existing OpenSK.sh is not ours"; exit 1; }; fi')
     }
     foreach($item in @(@("$root/build/opensk","opensk"),@("$PSScriptRoot/OpenSK.sh","launch.sh"))){
         $path,$dst=$item

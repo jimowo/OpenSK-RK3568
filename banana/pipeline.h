@@ -2,7 +2,7 @@
 #include "vk.h"
 #include <osk/mesh.h>
 
-enum { SKY = 0, UI = 5, PARTICLE = 6, TYPES = 7, SOLID = 0, ALPHA = 1, ADD = 2, MODES = 3 };
+enum { SKY = 0, UI = 5, PARTICLE = 6, TYPES = 7, SOLID = 0, ALPHA = 1, ADD = 2, SUN = 3, SUN_CUT = 4, MODES = 5 };
 typedef struct Scene {
     float vp[16];
     float eye[4], sun_dir[4], sun[4], ambient[4], fog[4], sky[4], horizon[4];

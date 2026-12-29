@@ -35,6 +35,41 @@
 
 `build/banana` 存放中间文件，`build/opensk` 为部署程序。增量编译可去掉 `-Fresh`。检查脚本验证 AArch64 ELF、合成纹理解码、启动脚本语法、上游图形依赖约束和私有文件隔离。
 
+### 独立准备 SDK
+
+已有 `rgds-sdk` 时请直接复用，无需执行本节。新目录只需以下布局，其他工程的源码、启动程序和数据均不参与编译。
+
+```text
+rgds-sdk/
+  ziglang/zig.exe             # 保留 Zig 的 lib 目录
+  tools/cmake/data/bin/       # 也可由 PATH 提供 cmake.exe
+  tools/bin/                  # 也可由 PATH 提供 ninja.exe
+  sysroot/include/
+    SDL2/                    # 实测 SDL 2.32.10
+    vulkan/                  # 实测 VK_HEADER_VERSION 182
+    libdrm/                  # DRM UAPI 头
+    xf86drm.h
+    xf86drmMode.h
+  sysroot/lib/
+    libSDL2.so
+    libdrm.so
+    libvulkan.so
+```
+
+头文件使用对应版本的公开开发包。此次链接库的 SHA-256 与设备的 SDL2、libdrm 和 Vulkan 加载器一致。仅需链接副本，运行时使用设备安装的库。以下命令适用于已准备好头文件和工具链的空库目录，先改设备地址，在系统菜单空闲时执行。
+
+```powershell
+$Device = 'root@设备地址'
+$Identity = "$HOME/.ssh/rgds"
+$Lib = '../rgds-sdk/sysroot/lib'
+New-Item -ItemType Directory -Force $Lib | Out-Null
+$Rt = ssh -i $Identity $Device 'sh /data/store/apps/peel3ds/runtime/vulkan.sh pick'
+if ($LASTEXITCODE -or $Rt -notmatch '^/data/store/apps/peel3ds/runtime/vulkan/[a-zA-Z0-9_.-]+$') { throw 'Vulkan runtime unavailable' }
+scp.exe -O -i $Identity "${Device}:/usr/lib/libSDL2.so" "$Lib/libSDL2.so"
+scp.exe -O -i $Identity "${Device}:/usr/lib/libdrm.so" "$Lib/libdrm.so"
+scp.exe -O -i $Identity "${Device}:$Rt/lib/libvulkan.so.1" "$Lib/libvulkan.so"
+```
+
 ## 准备个人数据
 
 另需 Python 3.9 以上、FFmpeg、Windows 自带的 curl 和 tar。将参数改为本机的英文游戏 Data 路径。单独保留原始安装目录，避免混入 Mod 或非原版档案。脚本使用指定版本的[上游 Windows 转换器](https://github.com/j-w-i/OpenSK-Vita/releases/tag/v1.3.0)，校验 SHA-256 后只解出工具。游戏资源和存档不进入 Git。
@@ -59,7 +94,7 @@ $Identity = "$HOME/.ssh/rgds"
 ssh -i $Identity $Device 'sh /data/roms/ports/OpenSK.sh --check'
 ```
 
-`-DataOnly` 仅从 `local/data` 增量安装转换包、菜单和清单。普通更新只需重新构建，再运行带 `-Publish` 的命令。传输文件先进入独立暂存目录，逐个校验后替换。安装脚本拒绝正在运行的 OpenSK 和同名的非本项目启动器。`--check` 不会切换 GPU。
+`-DataOnly` 按本地清单增量安装转换包、菜单和清单，并检查可选的三份音频包。普通更新只需重新构建，再运行带 `-Publish` 的命令。传输文件先进入独立暂存目录，逐个校验后替换。安装程序在更新可执行文件前会用新启动脚本预检设备和数据。安装脚本拒绝正在运行的 OpenSK 和同名的非本项目启动器。`--check` 不会切换 GPU。
 
 | 路径 | 用途 |
 | --- | --- |
@@ -105,10 +140,31 @@ ssh -i $Identity $Device 'sh /data/roms/ports/OpenSK.sh --check'
    ssh -i $Identity $Device 'tail -6 /data/roms/ports/opensk-banana/logs/start.log; cat /sys/class/drm/card*-DSI-*/enabled /sys/class/devfreq/fde60000.gpu/governor; test -d /sys/module/panfrost && test ! -d /sys/module/mali_kbase && test -c /dev/dri/renderD128 && test ! -e /run/peel-gpu && test ! -e /run/opensk-banana && echo GPU-OK'
    ```
 
+### 其他一次性测试
+
+同一个标记文件还支持以下值。下次从 Ports 启动时生效一次，仍使用测试存档和 267 秒时限。
+
+| 值 | 作用 |
+| --- | --- |
+| `reference` | 保持 CPU 与 GPU 并行，关闭按物体筛选点光源和更窄的视野剔除，用于测量第二轮优化前的帧率 |
+| `verify` | 每 120 帧从同一游戏状态渲染两遍三维场景，在内存中检查每个 RGB 通道，忽略界面与透明度通道 |
+| `test` | 进入主菜单，允许单独测试读档和操作，不影响正式存档 |
+
+```powershell
+ssh -i $Identity $Device 'echo verify >/run/opensk-banana-benchmark'
+# 在设备上启动一次并等待退出
+scp.exe -O -i $Identity "${Device}:/data/roms/ports/opensk-banana/logs/start.log" local/verify.log
+python banana/report.py --verify local/verify.log
+python banana/test_report.py
+```
+
+`verify` 会强制串行，结果不能用于测速。检查脚本只分析最近一次会话，报告至少一个通道发生变化的像素总数、变化超过 1 级的像素总数和最大通道差。缺少正常退出、驱动恢复记录或通道差超过 1 级时返回非零值。
+
 ## 移植范围
 
 - 保留上游的世界流送、动画、脚本、任务、存档与菜单逻辑。平台接入点为 `banana/main.c` 和 `banana/session.c`。Vita 的渲染后端仍由原构建目标选用。
 - `vk.c`、`display.c` 负责 Vulkan 离屏渲染、DMA-BUF 导入和 KMS 三缓冲翻页。两套命令池和上传缓冲允许 CPU 准备下一帧时 GPU 执行上一帧。完成栅栏之后再回收旧贴图、顶点和界面资源。上屏每一帧来自实际渲染，没有插帧。
+- `render.c` 使用与上游相同的球形包围体测试。超出点光源半径的物体只需计算环境光和太阳光。全不透明且没有额外材质效果时，片元着色器还可省去裁剪分支。4:3 摄像机在绘制静态物体前额外检查左右边界，动态角色保留保守范围。
 - `texture.c` 解码矩形 Morton 排列和 BC1 至 BC5 等格式。世界、蒙皮人物、分层地形、雾、部分光源、粒子、火焰和菜单使用移植版着色器。天空、水面、特效、光照和后处理经过简化，未实现完整阴影与折射。部分网格和材质仍会跳过。
 - 真机验证覆盖主菜单、新游戏、马车、角色创建和命名、龙袭击、海尔根恢复控制（MQ101 阶段 160）、移动、快速存读档、重新启动后继续、物品预览、世界及局部地图、下屏日志按钮和退出。音频确认了 ALSA 48 kHz 双声道和非静音数据块，未做人工听音验收。
 - 本次只测试了开场和上述界面。后续任务、长期存档、其他设备和其他语言没有完整验证。请使用移植版自己的存档，不要导入 PC 版存档或安装 PC 版 Mod。

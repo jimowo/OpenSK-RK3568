@@ -133,9 +133,11 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
-    int serial = option_on("OSK_SERIAL");
-    fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d\n", mode ? mode : (graphics ? "title" : "river"),
-            serial, shot, !cfg.no_audio, option_on("OSK_TEST"));
+    int verify = option_on("OSK_VERIFY");
+    int serial = option_on("OSK_SERIAL") || verify;
+    fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",
+            mode ? mode : (graphics ? "title" : "river"), serial, shot, !cfg.no_audio, option_on("OSK_TEST"),
+            option_on("OSK_REFERENCE"), verify);
     double last = now(), printed = last;
     u32 old_frames = 0;
     error = 0;
@@ -159,6 +161,8 @@ int main(int argc, char **argv) {
         if (graphics) {
             const double a = now();
             game += a - t;
+            if (verify && !(frames % 120) && !osk_ui_active() && f->draws.count)
+                render_verify(f, frames);
             render_start();
             session_draw(dt);
             const double b = now();
@@ -188,11 +192,11 @@ int main(int argc, char **argv) {
             fps = (frames - old_frames) / (end - printed);
             fprintf(stderr,
                     "f=%u fps=%.2f pos %.1f %.1f %.1f list=%u draws=%u land=%u skin=%u tris=%u skip=%u miss=%u live=%u "
-                    "ui=%d q=%u particles=%u time=%.2f\n",
+                    "ui=%d q=%u particles=%u culled=%u sun=%u time=%.2f\n",
                     frames, (frames - old_frames) / (end - printed), f->player_pos[0], f->player_pos[1],
                     f->player_pos[2], f->draws.count, stats.draws, stats.land, stats.skinned, stats.triangles,
                     stats.skipped, stats.misses, assets.live, (int)osk_ui_screen(), stats.quads, stats.particles,
-                    end - start);
+                    stats.culled, stats.sun_only, end - start);
             double scale = 1000.0 / (frames - old_frames);
             if (graphics)
                 fprintf(stderr, "ms game=%.2f record=%.2f submit_wait=%.2f present=%.2f\n", scale * game,

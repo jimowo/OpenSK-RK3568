@@ -76,6 +76,7 @@ void main() {
     gl_Position=vec4(dot(f.vp[0],v),-dot(f.vp[1],v),dot(f.vp[2],v),dot(f.vp[3],v));
     world=wp;
     vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,f.sunDir.xyz))*sun;
+#ifndef SUN_ONLY
     for(int i=0;i<4;i++){
         vec4 lamp=f.lamps[i*2];
         vec3 delta=lamp.xyz-wp;
@@ -84,6 +85,7 @@ void main() {
         lighting+=f.lamps[i*2+1].rgb*falloff*falloff*max(.12,dot(n,delta)*inversesqrt(max(1.,r2)));
     }
     if ((flags&512u)!=0u) lighting=vec3(1.);
+#endif
     light=vec4(lighting*tint.rgb,tint.a*pc.bias.w);
     fogMix=clamp(f.horizon.a,0.,1.)*smoothstep(f.fog.a,f.sky.a,length(wp));
 }

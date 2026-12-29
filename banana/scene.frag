@@ -15,6 +15,9 @@ void main(){
         texture(img[1],uv).rgb*layers.x + texture(img[2],uv).rgb*layers.y+
         texture(img[3],uv).rgb*layers.z + texture(img[4],uv).rgb*layers.w;
     result=vec4(mix(tex*light.rgb,f.fog.rgb,fogMix),1);
+#elif defined(SUN_ONLY)
+    // No discard or material branches for fully opaque sunlit draws.
+    result=vec4(mix(sample0.rgb*light.rgb,f.fog.rgb,fogMix),sample0.a*light.a);
 #else
     float alpha=sample0.a*light.a;
     if(alpha<pc.scale.w) discard;

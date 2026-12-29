@@ -1,4 +1,7 @@
 #include "render.h"
+#include "options.h"
+#include "gfx/gfx_cpuskin.h"
+#include "world/cull.h"
 #include "pipeline.h"
 #include "texture.h"
 #include "gfx/gfx_alloc.h"
@@ -19,7 +22,8 @@ typedef struct Resident {
     };
 } Resident;
 static Resident *retired[FRAME_SLOTS];
-static int recording;
+static int recording, reference, narrow;
+static OskFrustum frustum;
 static u32 submitted;
 static Buffer geometry, scene[FRAME_SLOTS], bones[FRAME_SLOTS];
 static GfxRange arena;
@@ -38,6 +42,7 @@ VkImageView blank(void) {
 }
 
 void render_open(void) {
+    reference = option_on("OSK_REFERENCE");
     vk_open();
     for (int i = 0; i < FRAME_SLOTS; i++) {
         dynamic[i] = vk_buffer(2 << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
@@ -142,6 +147,7 @@ static void camera(const OskFrameView *v) {
     }
     /* Narrow the original horizontal field on the 4:3 panel. Culling remains conservative. */
     float aspect = fabsf(v->proj[5] / v->proj[0]);
+    narrow = 0;
     if (v->world_map && !v->local_map) {
         /* The map markers are projected by the 960 x 544 movie. */
         for (int j = 4; j < 8; j++)
@@ -149,6 +155,9 @@ static void camera(const OskFrameView *v) {
     } else if (!v->local_map && aspect > 1.33f && aspect < 2.5f) {
         for (int j = 0; j < 4; ++j)
             s.vp[j] *= aspect * .75f;
+        narrow = aspect > 1.34f;
+        if (narrow)
+            osk_frustum_from_matrix(&frustum, s.vp);
     }
     copy3(s.eye, v->cam_pos, v->time_seconds);
     copy3(s.sun_dir, v->sun_dir, 0);
@@ -191,6 +200,41 @@ static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *
 
 static u32 unorm8(float x) {
     return (u32)(255.f * fminf(fmaxf(x, 0), 1) + 0.5f);
+}
+/* The engine culls for a wide Vita display. Recheck the two narrower side
+ * planes for rigid geometry only. The projection already uses camera-relative
+ * coordinates. Animated and procedural bounds are not suitable for this test.
+ *
+ * Reuse the Vita renderer's per-draw light test: outside the lamp radius the
+ * quadratic falloff is zero, so we can omit the four-light vertex shader. */
+enum { FULL_SHADER, NO_LAMPS, OFFSCREEN };
+static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshHeader *m, const OskSubmesh *sub,
+                    const OskMaterial *mat, u32 synth) {
+    if (reference || synth || mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER))
+        return FULL_SHADER;
+    if (m->vertex_format == OSK_VF_SKINNED) {
+        return osk_actor_pl_sphere_mask(m->sphere, it->world, v->point_lights, v->point_light_count) ? FULL_SHADER
+                                                                                                     : NO_LAMPS;
+    }
+    if (!(sub->sphere[3] > 0) || (sub->flags & (OSK_SUBMESH_ANIMATED | OSK_SUBMESH_BILLBOARD)))
+        return FULL_SHADER;
+    float c[3];
+    float r = osk_draw_world_sphere(it->world, sub->sphere, c) + 2.f;
+    if (narrow) {
+        float x = c[0] - v->cam_pos[0], y = c[1] - v->cam_pos[1], z = c[2] - v->cam_pos[2];
+        for (int i = 0; i < 2; ++i) {
+            const float *p = frustum.p[i];
+            if (x * p[0] + y * p[1] + z * p[2] + p[3] < -r)
+                return OFFSCREEN;
+        }
+    }
+    for (u32 i = 0; i < 4 && i < v->point_light_count; i++) {
+        const float *l = v->point_lights[i];
+        float dx = c[0] - l[0], dy = c[1] - l[1], dz = c[2] - l[2], range = r + fmaxf(1, fabsf(l[3]));
+        if (dx * dx + dy * dy + dz * dz <= range * range)
+            return FULL_SHADER;
+    }
+    return NO_LAMPS;
 }
 static int draw(const OskFrameView *v, const OskDrawItem *it) {
     Payload *p = payload(it->mesh);
@@ -238,6 +282,11 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
         if (mat->flags & (OSK_MAT_REFRACTION | OSK_MAT_SKY) || mat->shader_class == OSK_SHADER_SKY ||
             (!(mat->flags & OSK_MAT_EFFECT) && mat->diffuse_key && mat->diffuse_key == mat->normal_key))
             return 0;
+        int lighting = classify(v, it, m, sub, mat, synth);
+        if (lighting == OFFSCREEN) {
+            stats.culled++;
+            return 1;
+        }
         offsets[0] = base + m->vertex_offset + sub->vertex_first * m->vertex_stride;
         io = base + m->index_offset + sub->index_first * 2;
         count = sub->index_count;
@@ -333,7 +382,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
             pc.extra[2] = c ? c->inv_cell : 1.f / 4096.f;
         }
         clamp = !!mat->clamp_mode;
-        pipes_bind(type, blend ? (mat->blend_dst == 0 ? ADD : ALPHA) : SOLID);
+        int mode = blend ? (mat->blend_dst == 0 ? ADD : ALPHA) : SOLID;
+        if (!blend && lighting == NO_LAMPS) {
+            mode = (cut || pc.flags[2] == 64 || (mat->flags & OSK_MAT_GLOW)) ? SUN_CUT : SUN;
+            stats.sun_only++;
+        }
+        pipes_bind(type, mode);
     }
     pipes_textures(views, clamp);
     pipes_push(&pc);
@@ -440,4 +494,44 @@ void render_close(void) {
         vk_drop_buffer(bones + i);
     }
     vk_close();
+}
+
+/* Diagnostic only. Reuse a single simulation step for two world passes, with
+ * no HUD, present or capture between them. The caller drains the GPU before
+ * this test. Neither image leaves memory. */
+void render_verify(const OskAppFrame *f, u32 frame) {
+    static u32 first[WIDTH * HEIGHT], second[WIDTH * HEIGHT];
+    int saved = reference;
+    u32 original_draws = 0;
+    for (int i = 0; i < 2; i++) {
+        reference = !i;
+        render_start();
+        render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+        render_submit();
+        const u32 *pixels = render_wait();
+        if (!pixels)
+            exit(4);
+        memcpy(i ? second : first, pixels, sizeof first);
+        if (!i)
+            original_draws = stats.draws;
+    }
+    reference = saved;
+    u32 changed = 0, above_one = 0;
+    int largest = 0;
+    for (u32 i = 0; i < WIDTH * HEIGHT; i++) {
+        if (!((first[i] ^ second[i]) & 0xffffffu))
+            continue;
+        int worst = 0;
+        for (int j = 0; j < 24; j += 8) {
+            int a = (first[i] >> j) & 255, b = (second[i] >> j) & 255;
+            if (abs(a - b) > worst)
+                worst = abs(a - b);
+        }
+        changed++;
+        above_one += worst > 1;
+        if (worst > largest)
+            largest = worst;
+    }
+    fprintf(stderr, "verify f=%u draws=%u->%u sun=%u changed=%u above_one=%u max_delta=%d\n", frame, original_draws,
+            stats.draws, stats.sun_only, changed, above_one, largest);
 }
