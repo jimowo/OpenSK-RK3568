@@ -95,10 +95,13 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     case "$mode" in
         stage[0123]) export OSK_STAGE=${mode#stage} ;;
         check[123]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
-        serial) export OSK_SERIAL=1 ;;
-        parallel) : ;;
-        reference) export OSK_REFERENCE=1 ;;
-        verify) export OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        rgba) export OSK_STAGE=3 OSK_NO_ASTC=1 ;;
+        far) export OSK_STAGE=3 OSK_FULL_DISTANCE=1 ;;
+        serial) export OSK_STAGE=0 OSK_SERIAL=1 ;;
+        parallel) export OSK_STAGE=0 ;;
+        reference) export OSK_STAGE=0 OSK_REFERENCE=1 ;;
+        verify) export OSK_STAGE=0 OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        preview) export OSK_SECONDS=90 OSK_CAPTURE=1 ;;
         test) export OSK_MODE=title ;;
         *) fail 'unknown benchmark mode' ;;
     esac

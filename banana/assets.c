@@ -1,6 +1,7 @@
 /* Handles are published and removed by the main thread. render_drop queues
  * in-flight GPU storage for retirement when the corresponding fence signals. */
 #include "assets.h"
+#include "gfx/gfx_meshlod.h"
 #include "asset/resource.h"
 #include <osk/mesh_cells.h>
 #include <stdlib.h>
@@ -97,10 +98,12 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
      * can instead be split by the streaming worker; its hint expires on return. */
     const OskMeshCellRange *cells = osk_mesh_cell_table(m, p->bytes);
     const OskResMeshIoHint *hint = osk_res_mesh_io_hint();
-    if (!cells && hint && hint->btr_cell_count >= m->submesh_count)
+    const OskMeshLodTable *lt = osk_meshlod_table(m, p->bytes);
+    u32 levels = 1 + (lt ? lt->level_count : 0);
+    if (!cells && hint && hint->btr_cell_count == levels * m->submesh_count)
         cells = hint->btr_cells;
     if (cells && m->submesh_count) {
-        size_t bytes = m->submesh_count * sizeof *cells;
+        size_t bytes = levels * m->submesh_count * sizeof *cells;
         p->cells = malloc(bytes);
         if (!p->cells)
             return 0;

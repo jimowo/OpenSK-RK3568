@@ -1,8 +1,9 @@
 param([Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9@._-]*$')][string]$Device,
-      [string]$Identity="$HOME/.ssh/rgds",[switch]$DataOnly,[switch]$Publish)
+      [string]$Identity="$HOME/.ssh/rgds",[switch]$DataOnly,[switch]$Publish,[switch]$CacheOnly)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $remote='/data/roms/ports/opensk-banana'
+if ($CacheOnly -and ($DataOnly -or $Publish)) { throw 'Install the optional cache separately' }
 if ($DataOnly -and $Publish) { throw 'Install data before publishing' }
 if (!(Test-Path -LiteralPath $Identity -PathType Leaf)) { throw "Missing identity file $Identity" }
 $opts=@('-i',$Identity,'-o','BatchMode=yes','-o','ConnectTimeout=8')
@@ -50,6 +51,13 @@ if($DataOnly){
 Invoke-Remote ('set -eu; test "$(uname -m)" = aarch64; test -d /data/roms/ports; test ! -L '+$remote+'; mkdir -p '+$remote+'; cd '+$remote+'; test ! -e /run/opensk-banana; for d in data saves logs bin; do test ! -L "$d"; mkdir -p "$d"; done; mkdir .deploying')
 try {
     Invoke-Remote 'test ! -e /run/opensk-banana'
+    if($CacheOnly){
+        $cache="$root/local/world.astc"
+        $hash=(Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant()
+        Copy-Private $cache "$remote/.deploying/world.astc.part"
+        Invoke-Remote "set -eu; cd $remote/.deploying; echo '$hash  world.astc.part' | sha256sum -c -; mv world.astc.part ../data/world.astc"
+        return
+    }
     if($DataOnly){
         $hashes=@{}
         Invoke-Remote "cd $remote/data && (sha256sum *.osk *.oswf *.oswz opensk_manifest.txt 2>/dev/null || true)" | ForEach-Object {

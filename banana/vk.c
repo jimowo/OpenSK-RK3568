@@ -113,6 +113,9 @@ void vk_drop_image(Image *im) {
     *im = (Image){0};
 }
 int vk_upload(Image *im, u32 w, u32 h, u32 levels, u32 offset) {
+    return vk_upload_format(im, w, h, levels, offset, VK_FORMAT_R8G8B8A8_UNORM);
+}
+int vk_upload_format(Image *im, u32 w, u32 h, u32 levels, u32 offset, VkFormat format) {
     if (!w || !h || !levels || levels > 16)
         return 0;
     VkBufferImageCopy copies[16];
@@ -120,10 +123,10 @@ int vk_upload(Image *im, u32 w, u32 h, u32 levels, u32 offset) {
         u32 x = (w >> i) ? w >> i : 1, y = (h >> i) ? h >> i : 1;
         copies[i] = (VkBufferImageCopy){
             .bufferOffset = offset, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1}, .imageExtent = {x, y, 1}};
-        offset += x * y * 4;
+        offset += format == VK_FORMAT_ASTC_4x4_UNORM_BLOCK ? ((x + 3) / 4) * ((y + 3) / 4) * 16 : x * y * 4;
     }
-    if (offset > vk.staging.size || !make_image(im, w, h, levels, VK_FORMAT_R8G8B8A8_UNORM,
-                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+    if (offset > vk.staging.size ||
+        !make_image(im, w, h, levels, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
         return 0;
     VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                               .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -269,6 +272,13 @@ void vk_open(void) {
                                  .pQueuePriorities = &priority};
     VkDeviceCreateInfo dc = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q};
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(vk.gpu, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &fp);
+    VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    vk.astc = avail.textureCompressionASTC_LDR && (fp.optimalTilingFeatures & need) == need;
+    VkPhysicalDeviceFeatures enabled = {.textureCompressionASTC_LDR = vk.astc};
+    dc.pEnabledFeatures = &enabled;
     const char *ext[] = {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME};
     direct = !option_on("OSK_COPY") && display_pixels() != NULL;
     if (direct) {

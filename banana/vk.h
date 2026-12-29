@@ -48,6 +48,7 @@ typedef struct Renderer {
     VkFramebuffer framebuffer;
     Image color, depth;
     Buffer staging, readback;
+    int astc;
     u32 written, frame, slot, pending;
 } Renderer;
 extern Renderer vk;
@@ -59,4 +60,5 @@ const u32 *vk_finish(void);
 Buffer vk_buffer(u32 bytes, VkBufferUsageFlags usage);
 void vk_drop_buffer(Buffer *b);
 void vk_drop_image(Image *image);
+int vk_upload_format(Image *im, u32 w, u32 h, u32 levels, u32 offset, VkFormat format);
 int vk_upload(Image *image, u32 w, u32 h, u32 levels, u32 offset);

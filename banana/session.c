@@ -1,6 +1,7 @@
 /* BananaOS session and front end. Platform-neutral paths adapted from
  * engine/app/vita/main_vita.c in OpenSK-Vita v1.3.0 (MIT, see LICENSE). */
 #include "options.h"
+#include "profile.h"
 #include "session.h"
 #include "render.h"
 #include <stdarg.h>
@@ -349,7 +350,7 @@ static void apply_settings(void) {
                        .fov = st->fov};
     osk_app_apply_options(&o);
     if (Q.id != (u32)osk_quality_mode(st->mode)) {
-        osk_quality_preset(&Q, osk_quality_mode(st->mode));
+        rgds_quality(&Q, osk_quality_mode(st->mode));
         osk_app_set_quality(&Q);
         osk_quality_log(&Q, "settings");
     }
@@ -694,7 +695,7 @@ static void movie_quad(int id, const SwfQuad *q) {
 int session_open(const char *root, const char *mode) {
     const char *dir = option_on("OSK_TEST") ? "test-saves/" : "saves/";
     mkdir(dir, 0755);
-    osk_quality_preset(&Q, OSK_QUALITY_M3);
+    rgds_quality(&Q, OSK_QUALITY_M3);
     osk_ui_letters_load(root, ui_image);
     hud_art_load(root);
     rm_art_load(root);

@@ -31,3 +31,4 @@ dist/
 *.oss
 *.rgba
 opensk_manifest.txt
+*.astc

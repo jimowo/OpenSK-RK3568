@@ -6,6 +6,7 @@
 void render_open(void);
 void render_drop(Payload *p);
 void render_start(void);
+float render_budget(double work_ms);
 void render_world(const OskFrameView *v, const OskDrawList *list, u32 first_person, u32 fp_count);
 void render_map_inset(const OskAppFrame *frame, const SwfQuad *q);
 void render_verify(const OskAppFrame *f, u32 frame);
@@ -20,5 +21,6 @@ void overlay_text(void *unused, int x, int y, u32 color, const char *text);
 typedef struct RenderStats {
     u32 draws, triangles, skinned, particles, land, textures, skipped, quads, misses, culled, sun_only, lod, actor_lod,
         back, saved, terrain_lod, batched;
+    u32 category[4];
 } RenderStats;
 extern RenderStats stats;

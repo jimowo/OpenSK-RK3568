@@ -21,7 +21,7 @@ try {
     if ($LASTEXITCODE) { throw 'Invalid shell launcher' }
     & $sh scripts/check_no_gl.sh
     if ($LASTEXITCODE) { throw 'Graphics guard failed' }
-    $tracked = git ls-files --cached --others --exclude-standard -- local build '*.oswf' '*.oswz' '*.oss' '*.osk' '*.esm' '*.bsa' '*.esp' '*.vpk'
+    $tracked = git ls-files --cached --others --exclude-standard -- local build '*.astc' '*.oswf' '*.oswz' '*.oss' '*.osk' '*.esm' '*.bsa' '*.esp' '*.vpk'
     if ($LASTEXITCODE -or $tracked) { throw "Unexpected private files: $tracked" }
     git diff --check HEAD
     if ($LASTEXITCODE) { throw 'Whitespace check failed' }

@@ -1,4 +1,5 @@
 #include "options.h"
+#include "profile.h"
 #include "app/app.h"
 #include "display.h"
 #include "render.h"
@@ -117,7 +118,7 @@ int main(int argc, char **argv) {
         cfg.no_audio = 1;
     }
     OskQuality quality;
-    osk_quality_preset(&quality, OSK_QUALITY_M3);
+    rgds_quality(&quality, OSK_QUALITY_M3);
     osk_app_apply_quality(&cfg, &quality);
     int initialized = 0, error = 1;
     u32 peak = 0, frames = 0;
@@ -200,6 +201,10 @@ int main(int argc, char **argv) {
                     stats.culled, stats.sun_only, stats.lod, stats.actor_lod, stats.back, stats.saved,
                     stats.terrain_lod, stats.batched, end - start);
             double scale = 1000.0 / (frames - old_frames);
+            if (graphics && !osk_ui_active() && !verify)
+                fprintf(stderr, "pressure=%.3f terrain=%u distant=%u actor=%u other=%u\n",
+                        render_budget(scale * (game + record + gpu)), stats.category[0], stats.category[1],
+                        stats.category[2], stats.category[3]);
             if (graphics)
                 fprintf(stderr, "ms game=%.2f record=%.2f submit_wait=%.2f present=%.2f\n", scale * game,
                         scale * record, scale * gpu, scale * present);

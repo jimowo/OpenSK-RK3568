@@ -49,8 +49,16 @@ void main() {
         a0=skin.rows[start];a1=skin.rows[start+1u];a2=skin.rows[start+2u];
     }
 #endif
-    vec3 wp=affine(a0,a1,a2,vec4(p,1));
-    n=affine(a0,a1,a2,vec4(n,0));
+    vec3 wp;
+#ifdef SKIN
+    if(pc.flags.z==65u){
+        wp=p+vec3(a0.w,a1.w,a2.w);
+    }else
+#endif
+    {
+        wp=affine(a0,a1,a2,vec4(p,1));
+        n=affine(a0,a1,a2,vec4(n,0));
+    }
     n*=inversesqrt(max(dot(n,n),0.000001));
     uint flags=pc.flags.x;
     float sun=1.0;

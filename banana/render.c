@@ -1,5 +1,6 @@
 #include "render.h"
 #include "terrain.h"
+#include <arm_neon.h>
 #include "options.h"
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_meshlod.h"
@@ -24,7 +25,21 @@ typedef struct Resident {
     };
 } Resident;
 static Resident *retired[FRAME_SLOTS];
+static u32 dim(u32 x, u32 mip);
+#include "astc_cache.h"
 static int stage;
+static float pressure;
+float render_budget(double work_ms) {
+    /* Revise the allowed error once per reporting interval. Presentation
+     * may wait for vblank even with headroom, so exclude that delay. */
+    if (stage < 3)
+        return 0;
+    if (work_ms > 17.2)
+        pressure = fminf(1, pressure + fminf(.32f, (work_ms - 16.67) * .07));
+    if (work_ms < 15.7)
+        pressure = fmaxf(0, pressure - .12f);
+    return pressure;
+}
 static OskMeshLodCache history;
 static int recording, reference, narrow;
 static OskFrustum frustum;
@@ -48,9 +63,11 @@ VkImageView blank(void) {
 
 void render_open(void) {
     reference = option_on("OSK_REFERENCE");
-    stage = getenv("OSK_STAGE") ? atoi(getenv("OSK_STAGE")) : 0;
+    stage = optimization_stage();
     fprintf(stderr, "render stage=%d\n", stage);
     vk_open();
+    if (stage >= 3 && vk.astc && !option_on("OSK_NO_ASTC"))
+        cache_open();
     distant = vk_buffer(480 * 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     if (terrain_indices((u16 *)distant.map) != 480)
         exit(4);
@@ -118,22 +135,31 @@ static VkImageView tex(u32 h) {
         first++;
     const u32 w = dim(t->width, first), height = dim(t->height, first);
     u32 start = OSK_ALIGN_UP(vk.written, 16u), end = start, levels = 0;
-    for (u32 i = first; i < t->mip_count; i++) {
-        u32 width = dim(t->width, i), rows = dim(t->height, i);
-        u64 offset = (u64)t->data_offset + t->mip_offset[i] - t->mip_offset[p->first_mip];
-        if (offset >= p->bytes || (u64)width * rows * 4 + end > vk.staging.size || t->layout == OSK_TEX_LAYOUT_TILED)
-            break;
-        if (!pixels_decode((u32 *)(vk.staging.map + end), p->data + offset, p->bytes - offset, width, rows, t->format,
-                           t->layout == OSK_TEX_LAYOUT_SWIZZLED))
-            break;
-        end += width * rows * 4;
-        levels++;
-        if (width == 1 && rows == 1)
-            break;
-    }
+    levels = cached_levels(p, t, first, start);
+    int compressed = levels != 0;
+    if (!compressed)
+        for (u32 i = first; i < t->mip_count; i++) {
+            u32 width = dim(t->width, i), rows = dim(t->height, i);
+            u64 offset = (u64)t->data_offset + t->mip_offset[i] - t->mip_offset[p->first_mip];
+            if (offset >= p->bytes || (u64)width * rows * 4 + end > vk.staging.size ||
+                t->layout == OSK_TEX_LAYOUT_TILED)
+                break;
+            if (!pixels_decode((u32 *)(vk.staging.map + end), p->data + offset, p->bytes - offset, width, rows,
+                               t->format, t->layout == OSK_TEX_LAYOUT_SWIZZLED))
+                break;
+            end += width * rows * 4;
+            levels++;
+            if (width == 1 && rows == 1)
+                break;
+        }
     if (levels) {
         Resident *im = calloc(1, sizeof *im);
-        if (im && vk_upload(&im->image, w, height, levels, start)) {
+        if (im && vk_upload_format(&im->image, w, height, levels, start,
+                                   compressed ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM)) {
+            if (compressed) {
+                astc.hits++;
+                astc.bytes += vk.written - start;
+            }
             im->texture = 1;
             p->resident = im;
             stats.textures++;
@@ -191,7 +217,7 @@ static void camera(const OskFrameView *v) {
     }
     memcpy(scene[vk.slot].map, &s, sizeof s);
 }
-static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *it) {
+static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *it, const float *model) {
     if (!it->bones || !(m->flags & OSK_MESH_F_SKINNED) || !fits(p, m->reserved[0], 1, sizeof(OskSkinHeader)))
         return 0;
     const OskSkinHeader *sk = (void *)(p->data + m->reserved[0]);
@@ -202,7 +228,21 @@ static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *
     if (n > OSK_SKIN_MAX_PALETTE || !n || bone_tail + n * 48 > bones[vk.slot].size)
         return 0;
     u32 slot = bone_tail / 16 + 1;
-    memcpy(bones[vk.slot].map + bone_tail, it->bones, n * 48);
+    float *dst = (float *)(bones[vk.slot].map + bone_tail);
+    if (stage >= 3) {
+        /* Compose the linear part only. Add camera-relative translation
+         * after blending so that quantized weights cannot move the root. */
+        for (u32 i = 0; i < n; i++) {
+            const float *b = it->bones + 12 * i;
+            float32x4_t x = vld1q_f32(b), y = vld1q_f32(b + 4), z = vld1q_f32(b + 8);
+            for (int row = 0; row < 3; row++) {
+                const float *r = model + row * 4;
+                float32x4_t q = vfmaq_n_f32(vmulq_n_f32(x, r[0]), y, r[1]);
+                vst1q_f32(dst + 12 * i + row * 4, vfmaq_n_f32(q, z, r[2]));
+            }
+        }
+    } else
+        memcpy(dst, it->bones, n * 48);
     bone_tail += n * 48;
     stats.skinned++;
     return slot;
@@ -232,6 +272,16 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
     float r = osk_draw_world_sphere(it->world, sub->sphere, c) + 2.f;
     if (narrow) {
         float x = c[0] - v->cam_pos[0], y = c[1] - v->cam_pos[1], z = c[2] - v->cam_pos[2];
+        /* Tiny distant rigid objects only. Test the entire mesh, not a
+         * small part of a large building. Keep moving objects and FX. */
+        if (stage >= 3 && pressure > 0 && !it->lod && it->world && !v->world_map && !v->local_map &&
+            !(mat->flags & (OSK_MAT_GLOW | OSK_MAT_TREE_ANIM)) && m->sphere[3] > 0 && r < 320 &&
+            x * x + y * y + z * z > 3200.f * 3200.f) {
+            float proj = HEIGHT * .5f * fabsf(v->proj[5]);
+            float size = m->sphere[3] * osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
+            if (size < pressure * 10.f)
+                return OFFSCREEN;
+        }
         for (int i = 0; i < 2; ++i) {
             const float *p = frustum.p[i];
             if (x * p[0] + y * p[1] + z * p[2] + p[3] < -r)
@@ -251,28 +301,35 @@ static int mirrored(const float *w) {
                         w[2] * (w[4] * w[9] - w[5] * w[8]) <=
                     0;
 }
-static void reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payload *p, const OskMeshHeader *m,
-                        const OskMaterial *mat, u32 *io, u32 *count) {
+static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payload *p, const OskMeshHeader *m,
+                       const OskMaterial *mat, u32 *io, u32 *count) {
     const OskMeshLodTable *t = osk_meshlod_table(m, p->bytes);
-    if (!t || (it->lod && (it->lod_cell_mask || it->lod_cut)))
-        return;
+    if (!t || (it->lod && (it->lod_cell_mask || it->lod_cut) && (stage < 3 || !p->cells || !it->lod_cell_mask)))
+        return 0;
     float proj = HEIGHT * .5f * fabsf(v->proj[5]);
     float k = it->lod ? osk_meshlod_k_block(it->world, m->sphere, m->bounds_min, m->bounds_max, v->cam_pos, proj)
                       : osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
     int actor = m->vertex_format == OSK_VF_SKINNED;
     float h = 128.f * k;
     if (actor && (h > 200 || (h > 45 && (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_EYE))))
-        return;
+        return 0;
     float threshold = actor ? 2.f : it->lod ? 3.f : 2.f;
+    if (stage >= 3) {
+        float radius = m->sphere[3] * k;
+        if (actor && h < 90.f)
+            threshold += 1.4f * pressure;
+        if (!actor && radius < 120.f)
+            threshold += 6.f * pressure * fminf(1.f, (120.f - radius) / 65.f);
+    }
     u32 lv = osk_meshlod_select_cached(&history, it->world, it->mesh, t->error, t->level_count, k, threshold);
     if (actor && h >= 110 && lv > 1)
         lv = 1;
     if (!lv)
-        return;
+        return 0;
     OskMeshLodRange r = osk_meshlod_ranges(t)[(lv - 1) * m->submesh_count + it->submesh];
     if (!r.index_count || r.index_count >= *count || r.index_count % 3 ||
         (u64)m->index_offset + 2ull * ((u64)r.index_first + r.index_count) > p->bytes)
-        return;
+        return 0;
     stats.saved += (*count - r.index_count) / 3;
     *io += 2 * r.index_first;
     *count = r.index_count;
@@ -280,6 +337,7 @@ static void reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payl
         stats.actor_lod++;
     else
         stats.lod++;
+    return lv;
 }
 static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem *items, const u16 *order, u32 *at,
                 u32 n) {
@@ -345,9 +403,10 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         offsets[0] = base + m->vertex_offset + sub->vertex_first * m->vertex_stride;
         io = base + m->index_offset + sub->index_first * 2;
         count = sub->index_count;
+        u32 lodlevel = 0;
         if (stage && !synth && !v->world_map && !v->local_map) {
             u32 offset = base + m->index_offset;
-            reduce_mesh(v, it, p, m, mat, &offset, &count);
+            lodlevel = reduce_mesh(v, it, p, m, mat, &offset, &count);
             if (count != sub->index_count)
                 io = offset;
         }
@@ -390,8 +449,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         memcpy(pc.uv + 2, mat->uv_offset, 8);
         pc.flags[0] = mat->flags;
         if (m->vertex_format == OSK_VF_SKINNED)
-            pc.flags[1] = palette(p, m, it);
-        pc.flags[2] = synth;
+            pc.flags[1] = palette(p, m, it, pc.model);
+        pc.flags[2] = stage >= 3 && type == OSK_VF_SKINNED && pc.flags[1] ? 65 : synth;
         if (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_HAIR)
             memcpy(&pc.flags[3], it->actor_tint, 4);
         pc.extra[3] = mat->env_scale;
@@ -426,7 +485,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         }
         if (it->lod && it->lod_cell_mask && p->cells) {
             u32 skipped = 0;
-            nr = osk_mesh_cell_runs(p->cells + it->submesh, it->lod_cell_mask, runs, &skipped);
+            nr = osk_mesh_cell_runs(p->cells + lodlevel * m->submesh_count + it->submesh, it->lod_cell_mask, runs,
+                                    &skipped);
             if (!nr)
                 return 1;
             io = base + m->index_offset;
@@ -501,6 +561,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
     }
     for (u32 i = 0; i < nr; ++i) {
         vkCmdDrawIndexed(vk.cmd[1], runs[i].index_count, instances, runs[i].index_first, 0, 0);
+        u32 category = m->magic == OSK_TERRAIN_MAGIC ? 0 : it->lod ? 1 : m->vertex_format == OSK_VF_SKINNED ? 2 : 3;
+        stats.category[category] += instances * runs[i].index_count / 3;
         stats.draws++;
         stats.triangles += instances * (runs[i].index_count / 3);
     }
@@ -596,6 +658,7 @@ void render_close(void) {
         vk_drop_buffer(scene + i);
         vk_drop_buffer(bones + i);
     }
+    cache_close();
     vk_close();
 }
 
