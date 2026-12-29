@@ -249,6 +249,10 @@ void vk_open(void) {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk.gpu, &props);
     fprintf(stderr, "GPU %s, max allocations %u\n", props.deviceName, props.limits.maxMemoryAllocationCount);
+    VkPhysicalDeviceFeatures avail;
+    vkGetPhysicalDeviceFeatures(vk.gpu, &avail);
+    fprintf(stderr, "compression: ETC2=%u ASTC=%u BC=%u\n", avail.textureCompressionETC2,
+            avail.textureCompressionASTC_LDR, avail.textureCompressionBC);
     vkGetPhysicalDeviceMemoryProperties(vk.gpu, &vk.memory);
     VkQueueFamilyProperties fam[32];
     n = 32;

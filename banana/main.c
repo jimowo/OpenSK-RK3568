@@ -192,11 +192,13 @@ int main(int argc, char **argv) {
             fps = (frames - old_frames) / (end - printed);
             fprintf(stderr,
                     "f=%u fps=%.2f pos %.1f %.1f %.1f list=%u draws=%u land=%u skin=%u tris=%u skip=%u miss=%u live=%u "
-                    "ui=%d q=%u particles=%u culled=%u sun=%u time=%.2f\n",
+                    "ui=%d q=%u particles=%u culled=%u sun=%u lod=%u actorlod=%u back=%u saved=%u ring=%u batch=%u "
+                    "time=%.2f\n",
                     frames, (frames - old_frames) / (end - printed), f->player_pos[0], f->player_pos[1],
                     f->player_pos[2], f->draws.count, stats.draws, stats.land, stats.skinned, stats.triangles,
                     stats.skipped, stats.misses, assets.live, (int)osk_ui_screen(), stats.quads, stats.particles,
-                    stats.culled, stats.sun_only, end - start);
+                    stats.culled, stats.sun_only, stats.lod, stats.actor_lod, stats.back, stats.saved,
+                    stats.terrain_lod, stats.batched, end - start);
             double scale = 1000.0 / (frames - old_frames);
             if (graphics)
                 fprintf(stderr, "ms game=%.2f record=%.2f submit_wait=%.2f present=%.2f\n", scale * game,

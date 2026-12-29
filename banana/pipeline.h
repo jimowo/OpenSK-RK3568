@@ -18,6 +18,7 @@ typedef struct UIVertex {
     u32 color, add;
 } UIVertex;
 void pipes_open(Buffer *scene, Buffer *bones);
+void pipes_geometry(int type, int mode, int cull);
 void pipes_begin(void);
 void pipes_viewport(int x, int y, int width, int height);
 void pipes_bind(int type, int blend);

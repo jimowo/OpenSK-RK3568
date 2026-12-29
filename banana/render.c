@@ -1,6 +1,7 @@
 #include "render.h"
 #include "options.h"
 #include "gfx/gfx_cpuskin.h"
+#include "gfx/gfx_meshlod.h"
 #include "world/cull.h"
 #include "pipeline.h"
 #include "texture.h"
@@ -22,6 +23,8 @@ typedef struct Resident {
     };
 } Resident;
 static Resident *retired[FRAME_SLOTS];
+static int stage;
+static OskMeshLodCache history;
 static int recording, reference, narrow;
 static OskFrustum frustum;
 static u32 submitted;
@@ -43,6 +46,8 @@ VkImageView blank(void) {
 
 void render_open(void) {
     reference = option_on("OSK_REFERENCE");
+    stage = getenv("OSK_STAGE") ? atoi(getenv("OSK_STAGE")) : 0;
+    fprintf(stderr, "render stage=%d\n", stage);
     vk_open();
     for (int i = 0; i < FRAME_SLOTS; i++) {
         dynamic[i] = vk_buffer(2 << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
@@ -236,6 +241,41 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
     }
     return NO_LAMPS;
 }
+static int mirrored(const float *w) {
+    return w && w[0] * (w[5] * w[10] - w[6] * w[9]) - w[1] * (w[4] * w[10] - w[6] * w[8]) +
+                        w[2] * (w[4] * w[9] - w[5] * w[8]) <=
+                    0;
+}
+static void reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payload *p, const OskMeshHeader *m,
+                        const OskMaterial *mat, u32 *io, u32 *count) {
+    const OskMeshLodTable *t = osk_meshlod_table(m, p->bytes);
+    if (!t || (it->lod && (it->lod_cell_mask || it->lod_cut)))
+        return;
+    float proj = HEIGHT * .5f * fabsf(v->proj[5]);
+    float k = it->lod ? osk_meshlod_k_block(it->world, m->sphere, m->bounds_min, m->bounds_max, v->cam_pos, proj)
+                      : osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
+    int actor = m->vertex_format == OSK_VF_SKINNED;
+    float h = 128.f * k;
+    if (actor && (h > 200 || (h > 45 && (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_EYE))))
+        return;
+    float threshold = actor ? 2.f : it->lod ? 3.f : 2.f;
+    u32 lv = osk_meshlod_select_cached(&history, it->world, it->mesh, t->error, t->level_count, k, threshold);
+    if (actor && h >= 110 && lv > 1)
+        lv = 1;
+    if (!lv)
+        return;
+    OskMeshLodRange r = osk_meshlod_ranges(t)[(lv - 1) * m->submesh_count + it->submesh];
+    if (!r.index_count || r.index_count >= *count || r.index_count % 3 ||
+        (u64)m->index_offset + 2ull * ((u64)r.index_first + r.index_count) > p->bytes)
+        return;
+    stats.saved += (*count - r.index_count) / 3;
+    *io += 2 * r.index_first;
+    *count = r.index_count;
+    if (actor)
+        stats.actor_lod++;
+    else
+        stats.lod++;
+}
 static int draw(const OskFrameView *v, const OskDrawItem *it) {
     Payload *p = payload(it->mesh);
     if (!p)
@@ -290,6 +330,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
         offsets[0] = base + m->vertex_offset + sub->vertex_first * m->vertex_stride;
         io = base + m->index_offset + sub->index_first * 2;
         count = sub->index_count;
+        if (stage && !synth && !v->world_map && !v->local_map) {
+            u32 offset = base + m->index_offset;
+            reduce_mesh(v, it, p, m, mat, &offset, &count);
+            if (count != sub->index_count)
+                io = offset;
+        }
         int type = m->vertex_format;
         if (synth == OSK_SYNTH_PARTICLE || synth == OSK_SYNTH_RIBBON) {
             const OskParticleDraw *d = it->particles;
@@ -387,7 +433,10 @@ static int draw(const OskFrameView *v, const OskDrawItem *it) {
             mode = (cut || pc.flags[2] == 64 || (mat->flags & OSK_MAT_GLOW)) ? SUN_CUT : SUN;
             stats.sun_only++;
         }
-        pipes_bind(type, mode);
+        int back = stage && !reference && type != OSK_VF_SKINNED && !synth && !blend && !cut && !it->lod &&
+                   !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_EFFECT | OSK_MAT_WATER)) && !mirrored(it->world);
+        stats.back += back;
+        pipes_geometry(type, mode, back);
     }
     pipes_textures(views, clamp);
     pipes_push(&pc);

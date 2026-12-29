@@ -93,6 +93,8 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     export OSK_MODE=intro OSK_TEST=1 OSK_SECONDS=267 OSK_CAPTURE=0
     export OSK_SERIAL=0 OSK_REFERENCE=0 OSK_VERIFY=0
     case "$mode" in
+        stage[0123]) export OSK_STAGE=${mode#stage} ;;
+        check[123]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
         serial) export OSK_SERIAL=1 ;;
         parallel) : ;;
         reference) export OSK_REFERENCE=1 ;;

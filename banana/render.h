@@ -18,6 +18,7 @@ void ui_poly(int id, const SwfQuad *q);
 void ui_rect(float x, float y, float w, float h, u32 color);
 void overlay_text(void *unused, int x, int y, u32 color, const char *text);
 typedef struct RenderStats {
-    u32 draws, triangles, skinned, particles, land, textures, skipped, quads, misses, culled, sun_only;
+    u32 draws, triangles, skinned, particles, land, textures, skipped, quads, misses, culled, sun_only, lod, actor_lod,
+        back, saved, terrain_lod, batched;
 } RenderStats;
 extern RenderStats stats;

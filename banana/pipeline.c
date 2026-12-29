@@ -24,7 +24,7 @@ static VkDescriptorSetLayout layout[2];
 static VkDescriptorPool scene_pool, image_pool[FRAME_SLOTS];
 static VkDescriptorSet scene_set[FRAME_SLOTS], active_set;
 static VkPipelineLayout pipeline_layout;
-static VkPipeline pipes[TYPES][MODES], active_pipe;
+static VkPipeline pipes[2][TYPES][MODES], active_pipe;
 static VkSampler sampler[2];
 static VkShaderModule module(const uint32_t *code, size_t bytes) {
     VkShaderModuleCreateInfo ci = {
@@ -35,7 +35,7 @@ static VkShaderModule module(const uint32_t *code, size_t bytes) {
 }
 #define MODULE(name) module(name, sizeof name)
 
-static VkPipeline create(int type, int mode, VkShaderModule vs, VkShaderModule fs) {
+static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShaderModule fs) {
     VkPipelineShaderStageCreateInfo stages[2] = {{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                   .stage = VK_SHADER_STAGE_VERTEX_BIT,
                                                   .module = vs,
@@ -88,7 +88,7 @@ static VkPipeline create(int type, int mode, VkShaderModule vs, VkShaderModule f
     VkPipelineRasterizationStateCreateInfo raster = {.sType =
                                                          VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
                                                      .polygonMode = VK_POLYGON_MODE_FILL,
-                                                     .cullMode = VK_CULL_MODE_NONE,
+                                                     .cullMode = cull ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
                                                      .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
                                                      .lineWidth = 1};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
@@ -194,20 +194,22 @@ void pipes_open(Buffer *scene, Buffer *bones) {
     VkShaderModule fs[] = {MODULE(fs_sky),  MODULE(fs_scene), MODULE(fs_scene), MODULE(fs_scene),
                            MODULE(fs_land), MODULE(fs_ui),    MODULE(fs_scene)};
     for (int i = 0; i < TYPES; i++) {
-        for (int j = 0; j < SUN; j++) {
-            if (i == UI && j != ALPHA)
-                continue;
-            if ((i == SKY || i == OSK_VF_TERRAIN) && j != SOLID)
-                continue;
-            pipes[i][j] = create(i, j, vs[i], fs[i]);
-        }
-        if (i == OSK_VF_STATIC || i == OSK_VF_STATIC_NM || i == OSK_VF_SKINNED) {
-            VkShaderModule cheap = i == OSK_VF_SKINNED ? MODULE(vs_skin_sun) : MODULE(vs_sun);
-            VkShaderModule solid = MODULE(fs_sun);
-            pipes[i][SUN] = create(i, SUN, cheap, solid);
-            pipes[i][SUN_CUT] = create(i, SUN_CUT, cheap, fs[i]);
-            vkDestroyShaderModule(vk.device, cheap, NULL);
-            vkDestroyShaderModule(vk.device, solid, NULL);
+        for (int c = 0; c <= (i >= 1 && i <= 3); c++) {
+            for (int j = 0; j < SUN; j++) {
+                if (i == UI && j != ALPHA)
+                    continue;
+                if ((i == SKY || i == OSK_VF_TERRAIN) && j != SOLID)
+                    continue;
+                pipes[c][i][j] = create(c, i, j, vs[i], fs[i]);
+            }
+            if (i == OSK_VF_STATIC || i == OSK_VF_STATIC_NM || i == OSK_VF_SKINNED) {
+                VkShaderModule cheap = i == OSK_VF_SKINNED ? MODULE(vs_skin_sun) : MODULE(vs_sun);
+                VkShaderModule solid = MODULE(fs_sun);
+                pipes[c][i][SUN] = create(c, i, SUN, cheap, solid);
+                pipes[c][i][SUN_CUT] = create(c, i, SUN_CUT, cheap, fs[i]);
+                vkDestroyShaderModule(vk.device, cheap, NULL);
+                vkDestroyShaderModule(vk.device, solid, NULL);
+            }
         }
         vkDestroyShaderModule(vk.device, vs[i], NULL);
         vkDestroyShaderModule(vk.device, fs[i], NULL);
@@ -229,7 +231,10 @@ void pipes_begin(void) {
                             NULL);
 }
 void pipes_bind(int type, int mode) {
-    VkPipeline next = pipes[type][mode];
+    pipes_geometry(type, mode, 0);
+}
+void pipes_geometry(int type, int mode, int c) {
+    VkPipeline next = pipes[c][type][mode];
     if (next != active_pipe) {
         vkCmdBindPipeline(vk.cmd[1], VK_PIPELINE_BIND_POINT_GRAPHICS, next);
         active_pipe = next;
@@ -271,9 +276,10 @@ void pipes_textures(VkImageView views[5], int clamp) {
     exit(4);
 }
 void pipes_close(void) {
-    for (int i = 0; i < TYPES; i++)
-        for (int j = 0; j < MODES; j++)
-            vkDestroyPipeline(vk.device, pipes[i][j], NULL);
+    for (int c = 0; c < 2; c++)
+        for (int i = 0; i < TYPES; i++)
+            for (int j = 0; j < MODES; j++)
+                vkDestroyPipeline(vk.device, pipes[c][i][j], NULL);
     for (int k = 0; k < FRAME_SLOTS; k++)
         vkDestroyDescriptorPool(vk.device, image_pool[k], NULL);
     vkDestroyDescriptorPool(vk.device, scene_pool, NULL);
