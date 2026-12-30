@@ -529,6 +529,8 @@ void osk_world_set_pvs(int enabled);
 /* T-NEON2 (Plan #8, default OFF, occ_neon.txt / OSK_OCC_NEON): NEON software triangle + terrain occlusion
  * (osk/occmesh.h, occmesh.osk). Call before osk_world_init() (or toggle at runtime once loaded). */
 void osk_world_set_occ_neon(int enabled);
+/* Build current exterior coverage without changing the normal draw list. */
+void osk_world_cloud_depth_only(int enabled);
 /* T-CORE3: the occ_neon test on a thread of its own with that OSK_CORE_* affinity (0 = off): the game thread never waits, the
  * answer removes draws from the next frame on and is dropped when the camera has moved away from it. Needs occmesh.osk;
  * off while occ_neon is on. Call before osk_world_init(). */

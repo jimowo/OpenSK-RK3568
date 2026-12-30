@@ -124,7 +124,7 @@ void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
     shader_mask = option_on("OSK_MASK_SHADER");
-    depth7 = stage >= 7 && option_on("OSK_DEPTH7");
+    depth7 = cloud_depth_enabled();
     rigid7 = stage >= 7 && option_on("OSK_RIGID7");
     feedback = stage >= 7 && option_on("OSK_FEEDBACK");
     rest7 = option_on("OSK_REST7");

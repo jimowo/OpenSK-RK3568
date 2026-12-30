@@ -123,6 +123,12 @@ int main(int argc, char **argv) {
     OskQuality quality;
     rgds_quality(&quality, OSK_QUALITY_M3);
     osk_app_apply_quality(&cfg, &quality);
+    int depth_only = cloud_depth_enabled();
+    if (depth_only) {
+        setenv("OSK_OCC_NEON", "1", 1);
+        setenv("OSK_CORE3", "0", 1);
+        osk_world_cloud_depth_only(1);
+    }
     int initialized = 0, error = 1;
     u32 peak = 0, frames = 0;
     double start = now();
@@ -132,7 +138,7 @@ int main(int argc, char **argv) {
     }
     initialized = 1;
     int occ = option_on("OSK_STATIC_OCC");
-    if (occ)
+    if (occ || depth_only)
         osk_actors_set_occ_test(NULL);
     if (!session_open(cfg.data_root, mode ? mode : (graphics ? NULL : "river"))) {
         fprintf(stderr, "session: cannot start save worker\n");
@@ -141,7 +147,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
-    u32 verify_interval = option_on("OSK_FEEDBACK") ? 24 : 120;
+    u32 verify_interval = optimization_stage() == 7 ? 23 : 120;
     int matrix =
         (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) && option_on("OSK_TEST");
     const u32 poses[] = {64, 159, (option_on("OSK_SEVEN") || option_on("OSK_TRIAL7")) ? 168 : 231, 231};
@@ -227,7 +233,7 @@ int main(int argc, char **argv) {
                     stats.skipped, stats.misses, assets.live, (int)osk_ui_screen(), stats.quads, stats.particles,
                     stats.culled, stats.sun_only, stats.lod, stats.actor_lod, stats.back, stats.saved,
                     stats.terrain_lod, stats.batched, end - start);
-            if (occ) {
+            if (occ || (depth_only && option_on("OSK_TEST"))) {
                 const OskWorldStats *s = osk_world_stats();
                 fprintf(stderr, "occ active=%d tested=%u culled=%u draws=%u us=%u\n", osk_world_occ_neon_active(),
                         s->occ_refs_tested, s->occ_refs_culled, s->occ_draws_culled, s->occ_us);

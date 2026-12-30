@@ -3169,6 +3169,8 @@ static inline int pvs_hidden(u32 obj) {
 }
 
 /* ---------------- T-NEON2 (Plan #8): NEON software triangle + terrain occlusion ---------------- */
+static int cloud_depth_only;
+void osk_world_cloud_depth_only(int enabled) { cloud_depth_only = enabled != 0; }
 void osk_world_set_occ_neon(int enabled) { WO.neon_on = enabled != 0; }
 int osk_world_occ_neon_active(void) { return WO.neon_ready && WO.neon_on && !WO.off; }
 int osk_world_occ_neon_test_aabb(const f32 mn[3], const f32 mx[3]) {
@@ -3596,6 +3598,10 @@ static void occ_neon_cull_and_emit(const OskFrameView *v, OskDrawList *out, u32 
 
     osk_occ_neon_finish();
     WO.neon_ready = st->occ_boxes_used > 0;
+    if (cloud_depth_only) {
+        st->occ_us = (u32)(oskshim_time_us() - t0);
+        return;
+    }
 
     int measure = W.cfg.occlusion_measure != 0;
     for (u32 k = 0; k < ncand; k++) {
@@ -3756,7 +3762,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
      * is still in flight the same-frame test stays off (nothing here waits for it); its result is dropped. */
     if (occ_neon && OA.buf && osk_occ_async_poll() < 0) occ_neon = 0;
     int occ_box = !occ_neon && W.mode == MODE_EXTERIOR && WO.box_count && !WO.off && W.cfg.occlusion_enabled && WO.cand;
-    if (v->local_map) occ_neon = occ_box = 0;
+    if (v->local_map || (cloud_depth_only && (v->world_map || W.mode != MODE_EXTERIOR))) occ_neon = occ_box = 0;
     int occ_on = occ_neon || occ_box;
     oa_begin(v); /* T-CORE3 */
     u32 ncand = 0;
@@ -4034,7 +4040,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                             if (ncand < OCC_CAND_MAX) {
                                 OccCand *c = &WO.cand[ncand++];
                                 c->wm = wm, c->m = m, c->dist = dist, c->slot = (u16)ci, c->i = (u16)i, c->tint = tint, c->look = look, c->sv = sv, c->fade = dither_a;
-                                continue;
+                                if (!(cloud_depth_only && occ_neon)) continue;
                             }
                         }
                         if ((OA.fill || OA.use) && s->occ_hid && gpu) { /* T-CORE3 */
@@ -4123,7 +4129,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
         }
         /* Same-frame conservative occ_neon (eroded >=7.5 px, zero lag) can safely cull occluded .bto of any level;
          * 1-frame-lagged OA stays restricted to L4 .bto to avoid skyline cracks during fast camera spins. */
-        if (le->kind != 0 && occ_neon && osk_world_occ_neon_active() && bmn[0] <= bmx[0] &&
+        if (!cloud_depth_only && le->kind != 0 && occ_neon && osk_world_occ_neon_active() && bmn[0] <= bmx[0] &&
             osk_occ_neon_test_aabb(mn, mx)) {
             st->lod_culled++;
             st->occ_draws_culled++;
@@ -4221,7 +4227,7 @@ u32 osk_world_cell_state(s32 gx, s32 gy) {
 int w_lod_occluded(u32 entry, const f32 bmin[3], const f32 bmax[3]) {
     if (PV.bits && PV.lod_ok && W.hdr && entry < W.hdr->lod_count && pvs_hidden(PV.h->lod_first_bit + entry)) return 1;
     if (bmin[0] <= bmax[0]) {
-        if (osk_world_occ_neon_active() && !WO.off && osk_occ_neon_test_aabb(bmin, bmax)) return 1;
+        if (!cloud_depth_only && osk_world_occ_neon_active() && !WO.off && osk_occ_neon_test_aabb(bmin, bmax)) return 1;
         if (OA.fill || OA.use) {
             if (OA.fill) oa_add_lod(entry, bmin, bmax);
             if (entry < OA.lod_cap && oa_hidden(OA.lod_hid[entry])) return 1;
