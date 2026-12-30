@@ -17,6 +17,8 @@ const u32 *render_wait(void);
 void render_invalidate_clouds(void);
 void render_close(void);
 int ui_image(const SwfImage *im);
+int ui_letter_page(const SwfImage *im);
+const u8 *ui_letter_alpha(int id, u32 *w, u32 *h);
 void ui_free(int id);
 void ui_poly(int id, const SwfQuad *q);
 void ui_rect(float x, float y, float w, float h, u32 color);

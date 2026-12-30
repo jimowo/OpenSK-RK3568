@@ -31,6 +31,11 @@ fail() { echo "OpenSK: $*" >&2; exit 2; }
 [ ! -e /run/opensk-banana ] || fail 'another OpenSK instance or stale lock'
 [ "$check" -eq 1 ] || [ ! -e .deploying ] || fail 'install in progress'
 helper=/data/store/apps/peel3ds/runtime/vulkan.sh
+export OSK_ZH=0
+if [ -e data/zh-Hans ]; then
+    [ -s data/letters.osk ] || fail 'missing Chinese glyphs'
+    export OSK_ZH=1
+fi
 for file in "$exe" "$helper" data/opensk_manifest.txt data/meshes.osk data/textures.osk \
     data/world_tamriel.osk data/records.osk data/scripts.osk data/quest_ai.osk data/chargen.osk \
     data/actors.osk data/anims.osk data/startmenu.oswz data/messagebox.oswz; do
@@ -128,8 +133,8 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         reference) export OSK_STAGE=0 OSK_REFERENCE=1 ;;
         verify) export OSK_STAGE=0 OSK_SERIAL=1 OSK_VERIFY=1 ;;
         preview) export OSK_SECONDS=90 OSK_CAPTURE=1 ;;
-        companion) export OSK_COMPANION=1 OSK_SECONDS=180 ;;
-        chart) export OSK_COMPANION=1 OSK_MODE=title OSK_SECONDS=180 ;;
+        companion) export OSK_COMPANION=1 OSK_CAPTURE=1 OSK_SECONDS=180 ;;
+        chart) export OSK_COMPANION=1 OSK_CAPTURE=1 OSK_MODE=title OSK_SECONDS=180 ;;
         test) export OSK_MODE=title ;;
         *) fail 'unknown benchmark mode' ;;
     esac

@@ -9,6 +9,7 @@ enum { MAX_UI = 4096, MAX_QUADS = 32768 };
 typedef struct Picture {
     u32 w, h;
     u32 *rgba;
+    u8 *alpha;
     Image image;
     u32 discard;
 } Picture;
@@ -44,6 +45,25 @@ int ui_image(const SwfImage *im) {
     images[id] = (Picture){.w = im->w, .h = im->h, .rgba = pixels};
     return id;
 }
+/* The lower panel is composed on the CPU after the GPU copy is released. */
+int ui_letter_page(const SwfImage *im) {
+    int id = ui_image(im);
+    if (id > 0) {
+        Picture *p = images + id;
+        p->alpha = malloc(p->w * p->h);
+        if (p->alpha)
+            for (u32 i = 0; i < p->w * p->h; i++)
+                p->alpha[i] = p->rgba[i] >> 24;
+    }
+    return id;
+}
+const u8 *ui_letter_alpha(int id, u32 *w, u32 *h) {
+    if (id <= 0 || id >= MAX_UI)
+        return NULL;
+    *w = images[id].w;
+    *h = images[id].h;
+    return images[id].alpha;
+}
 void ui_free(int id) {
     if (id > 0 && id < MAX_UI)
         images[id].discard = vk.frame + 1;
@@ -54,6 +74,7 @@ static void collect(int all) {
         if (p->w && (all || (p->discard && p->discard <= vk.frame))) {
             vk_drop_image(&p->image);
             free(p->rgba);
+            free(p->alpha);
             *p = (Picture){0};
         }
     }

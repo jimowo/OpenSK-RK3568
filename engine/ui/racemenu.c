@@ -2,6 +2,7 @@
  * CenteredList entries of the movie baked by `osk-hud bake-racemenu`: TopHalf.Entry0..N (t*), SelectedEntry (s),
  * BottomHalf.Entry0..N (b*); each carries the entry art, its text box and the movie's alpha for that slot. */
 #include "ui/racemenu.h"
+#include "ui/ui_language.h"
 
 #include <math.h>
 #include <osk/utf8.h>
@@ -222,7 +223,9 @@ void osk_racemenu_open(OskRaceMenu *m, const OskCgLook *look, int new_game) {
     int r = osk_cg_race_find(m->look.race);
     m->row[OSK_CG_CAT_RACE] = r < 0 ? 0 : (u32)r;
     /* the player is "Prisoner" (the Player NPC's name) until named: the bottom bar shows it from the start */
-    if (!m->look.name[0]) snprintf(m->look.name, sizeof m->look.name, "Prisoner");
+    if (ui_zh_hans() && (!m->look.name[0] || (new_game && !strcmp(m->look.name, "Prisoner"))))
+        snprintf(m->look.name, sizeof m->look.name, "囚犯");
+    else if (!m->look.name[0]) snprintf(m->look.name, sizeof m->look.name, "Prisoner");
     memcpy(m->name, m->look.name, sizeof m->name);
     m->dirty = 1;
     m->cache_valid = 0;
@@ -584,9 +587,9 @@ static void layout_name(OskRaceMenu *m, OskHudList *o) {
             char lab[8];
             f32 kw = (k == '\b' || k == '\n') ? cw * 2.f : cw, kx = rx + (f32)c * cw;
             if (k == '\n') kx += cw;
-            if (k == '\b') snprintf(lab, sizeof lab, "DEL");
-            else if (k == '\n') snprintf(lab, sizeof lab, "OK");
-            else if (k == ' ') snprintf(lab, sizeof lab, "SPC");
+            if (k == '\b') snprintf(lab, sizeof lab, "%s", ui_zh_hans() ? "删除" : "DEL");
+            else if (k == '\n') snprintf(lab, sizeof lab, "%s", ui_zh_hans() ? "确定" : "OK");
+            else if (k == ' ') snprintf(lab, sizeof lab, "%s", ui_zh_hans() ? "空" : "SPC");
             else if (k == '\t') snprintf(lab, sizeof lab, m->cyr_on ? "ABC" : "АБВ");
             else lab[osk_utf8_put(lab, k)] = 0;
             int on = r == m->key_r && c == m->key_c;

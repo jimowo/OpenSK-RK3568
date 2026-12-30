@@ -10,6 +10,7 @@
 #include "inventory/inventory.h"
 #include "quest/quest.h"
 #include "ui/ui_swf_int.h"
+#include "ui/ui_language.h"
 
 #define W ui_swf
 #define J "QuestJournalFader.Menu_mc"
@@ -224,9 +225,9 @@ u32 ui_swf_save_list(SwfVal list, int *slots) {
         const OskSaveSlotInfo *si = osk_save_io_slot(slots[i]);
         SwfVal e = swf_object(W.p);
         char place[96];
-        if (slots[i] == OSK_SAVE_SLOT_QUICK) snprintf(place, sizeof place, "Quicksave");
+        if (slots[i] == OSK_SAVE_SLOT_QUICK) snprintf(place, sizeof place, "%s", ui_zh_hans() ? "快速存档" : "Quicksave");
         else if (osk_save_slot_is_auto(slots[i]))
-            snprintf(place, sizeof place, "Autosave %d", slots[i] - OSK_SAVE_SLOT_AUTO_BASE + 1);
+            snprintf(place, sizeof place, ui_zh_hans() ? "自动存档 %d" : "Autosave %d", slots[i] - OSK_SAVE_SLOT_AUTO_BASE + 1);
         else snprintf(place, sizeof place, "%.32s", si->valid && si->hdr.label[0] ? si->hdr.label : "Skyrim");
         swfm_sets(e, "text", place);
         swfm_setn(e, "fileNum",
@@ -244,7 +245,7 @@ void ui_swf_save_info(SwfVal e, int slot) {
     if (!si || !si->valid) return;
     char b[96];
     const char *name = osk_save_name(&si->hdr);
-    swfm_sets(e, "name", name[0] ? name : "Prisoner");
+    swfm_sets(e, "name", name[0] ? name : ui_zh_hans() ? "囚犯" : "Prisoner");
     swfm_sets(e, "raceName", W.ctx->race_name ? W.ctx->race_name(osk_save_race(&si->hdr)) : "");
     swfm_setn(e, "level", osk_save_level(&si->hdr) ? osk_save_level(&si->hdr) : 1);
     const u32 min = (u32)(si->hdr.playtime_ms / 60000u);

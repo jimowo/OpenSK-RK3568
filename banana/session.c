@@ -703,7 +703,7 @@ int session_open(const char *root, const char *mode) {
     const char *dir = option_on("OSK_TEST") ? "test-saves/" : "saves/";
     mkdir(dir, 0755);
     rgds_quality(&Q, OSK_QUALITY_M3);
-    osk_ui_letters_load(root, ui_image);
+    osk_ui_letters_load(root, ui_letter_page);
     hud_art_load(root);
     rm_art_load(root);
     memset(&S, 0, sizeof S);
@@ -713,6 +713,9 @@ int session_open(const char *root, const char *mode) {
     osk_app_set_save_now(save_now);
     osk_ui_init();
     osk_ui_settings_from_ini(osk_settings_ini());
+    /* Spoken dialogue stays English. Saved player preferences still take precedence. */
+    if (option_on("OSK_ZH"))
+        osk_ui_settings()->subtitles_general = osk_ui_settings()->subtitles_dialogue = 1;
     osk_ui_set_notice(osk_app_message);
     menu_art_load(root);
     static const OskUiSwfHost swf_host = {
@@ -733,6 +736,9 @@ int session_open(const char *root, const char *mode) {
         s64 n = img ? osk_save_read_file(path, img, cap) : -1; /* load time: small sync read */
         if (n > 0 && osk_ui_settings_from_image(img, (u32)n))
             OSK_LOGI("save: settings loaded");
+        if (option_on("OSK_ZH"))
+            OSK_LOGI("zh-Hans subtitles general=%d dialogue=%d", osk_ui_settings()->subtitles_general,
+                     osk_ui_settings()->subtitles_dialogue);
         apply_settings();
     }
     {

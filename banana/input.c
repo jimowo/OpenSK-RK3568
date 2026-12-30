@@ -1,6 +1,8 @@
 #include "options.h"
 #include "input.h"
 #include "display.h"
+#include "render.h"
+#include "core/letters.h"
 #include "gfx/glyphs.h"
 #include "ui/menu_input.h"
 #include "game/settings.h"
@@ -248,7 +250,42 @@ static u32 blend(u32 a, u32 b, int v) {
     return ((((a & 0xff00ff) * t + (b & 0xff00ff) * v) >> 8) & 0xff00ff) |
            ((((a & 0xff00) * t + (b & 0xff00) * v) >> 8) & 0xff00);
 }
-static void text(int x, int y, int w, int size, u32 color, const char *s) {
+static int chinese(void) {
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = option_on("OSK_ZH");
+    return enabled && osk_letters_there();
+}
+static const char *localize(const char *s) {
+    static const char *const words[][2] = {{"WHO ARE YOU?", "角色姓名"},
+                                           {"CHARACTER", "角色创建"},
+                                           {"WORLD MAP", "世界地图"},
+                                           {"A   Confirm", "A  确认"},
+                                           {"B   Back", "B  返回"},
+                                           {"Zoom", "缩放"},
+                                           {"Done", "完成"},
+                                           {"Items", "物品"},
+                                           {"Journal", "日志"},
+                                           {"Find", "定位"},
+                                           {"Clear", "清空"},
+                                           {"Shift", "大写"},
+                                           {"Space", "空格"},
+                                           {"Erase", "删除"},
+                                           {"Cancel", "取消"},
+                                           {"Enter a name", "请输入名字"},
+                                           {"Full", "已满"},
+                                           {"Up", "上"},
+                                           {"Down", "下"},
+                                           {"Left", "左"},
+                                           {"Right", "右"},
+                                           {"Select", "选择"},
+                                           {"Start", "开始"}};
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(words); i++)
+        if (!strcmp(s, words[i][0]))
+            return words[i][1];
+    return s;
+}
+static void draw_text(int x, int y, int w, int size, u32 color, const char *s) {
     static OskHudList list;
     const u8 *base = osk_hud_art();
     const char *font = "$EverywhereMediumFont";
@@ -264,26 +301,41 @@ static void text(int x, int y, int w, int size, u32 color, const char *s) {
     const OskHudImage *images = (const void *)(base + h->images_off);
     for (u32 i = 0; i < list.quad_count; i++) {
         OskHudQuad *q = list.quads + i;
-        if (q->image >= h->image_count)
-            continue;
-        const OskHudImage *im = images + q->image;
-        int a8 = im->format == OSK_HUD_IMG_A8;
+        u32 width, height;
+        const u8 *pixels;
+        int a8 = 1;
+        if (q->image & OSK_HUD_LETTERS) {
+            pixels = ui_letter_alpha(q->image & ~OSK_HUD_LETTERS, &width, &height);
+            if (!pixels)
+                continue;
+        } else {
+            if (q->image >= h->image_count)
+                continue;
+            const OskHudImage *im = images + q->image;
+            a8 = im->format == OSK_HUD_IMG_A8;
+            width = im->width;
+            height = im->height;
+            pixels = base + im->data_off;
+        }
         for (int j = 0; j < (int)roundf(q->h); j++) {
             int b = (int)roundf(q->y) + j;
-            int v = (int)((q->v0 + (q->v1 - q->v0) * (j + .5f) / q->h) * im->height);
-            if ((unsigned)b >= HEIGHT || (unsigned)v >= im->height)
+            int v = (int)((q->v0 + (q->v1 - q->v0) * (j + .5f) / q->h) * height);
+            if ((unsigned)b >= HEIGHT || (unsigned)v >= height)
                 continue;
             for (int k = 0; k < (int)roundf(q->w); k++) {
                 int a = (int)roundf(q->x) + k;
-                int u = (int)((q->u0 + (q->u1 - q->u0) * (k + .5f) / q->w) * im->width);
-                if (a < x || a >= x + w || (unsigned)a >= WIDTH || (unsigned)u >= im->width)
+                int u = (int)((q->u0 + (q->u1 - q->u0) * (k + .5f) / q->w) * width);
+                if (a < x || a >= x + w || (unsigned)a >= WIDTH || (unsigned)u >= width)
                     continue;
-                int alpha = base[im->data_off + (v * im->width + u) * (a8 ? 1 : 4) + (a8 ? 0 : 3)];
+                int alpha = pixels[(v * width + u) * (a8 ? 1 : 4) + (a8 ? 0 : 3)];
                 u32 *p = screen + b * stride + a;
                 *p = blend(*p, color, alpha);
             }
         }
     }
+}
+static void text(int x, int y, int w, int size, u32 color, const char *s) {
+    draw_text(x, y, w, size, color, chinese() ? localize(s) : s);
 }
 static void tile(int k, int x, int y, int w, int h, const char *s, int size, int active) {
     int down = hot == k || active;
@@ -372,6 +424,10 @@ void pad_close(void) {
     if (option_on("OSK_TEST") && option_on("OSK_COMPANION")) {
         unlink("/tmp/opensk-lower.rgba");
         unlink("/tmp/opensk-lower.tmp");
+        if (option_on("OSK_CAPTURE")) {
+            unlink("/tmp/opensk-shot.rgba");
+            unlink("/tmp/opensk-shot.tmp");
+        }
     }
     if (touch >= 0)
         close(touch);
@@ -392,7 +448,7 @@ static void keyboard(void) {
     box(13, 55, 516, 53, 0x282521);
     char field[56];
     snprintf(field, sizeof field, "%s%s", draft, replace_name ? "" : "_");
-    text(15, 63, 512, strlen(field) > 23 ? 22 : 30, replace_name ? gold : silver, field);
+    draw_text(15, 63, 512, strlen(field) > 23 ? 22 : 30, replace_name ? gold : silver, field);
     tile(45, 537, 55, 89, 53, "Clear", 23, 0);
     for (int i = 0; i < 40; i++) {
         char c = keys[i / 10][i % 10], s[2] = {shift ? c : (char)tolower((unsigned char)c), 0};
@@ -496,8 +552,8 @@ static void chart(const OskAppFrame *f) {
             int top = (abs(x - player_x) < 87 && abs(y + 17 - player_y) < 30) ? y - 34 : y + 7;
             if (top < 64)
                 continue;
-            text(x - 65, top + 2, 130, 19, ink, name);
-            text(x - 65, top, 130, 19, col, name);
+            draw_text(x - 65, top + 2, 130, 19, ink, name);
+            draw_text(x - 65, top, 130, 19, col, name);
             used[row][l] = 1;
             if (l)
                 used[row][l - 1] = 1;
@@ -560,7 +616,8 @@ void pad_panel(const OskAppFrame *f, double fps, int menu) {
     } else
         text(470, 12, 154, 21, name ? gold : muted, buf);
     if (f) {
-        snprintf(buf, sizeof buf, "Day %u   %02d:%02d", f->day, (int)f->hour, (int)(f->hour * 60) % 60);
+        snprintf(buf, sizeof buf, chinese() ? "第%u天  %02d:%02d" : "Day %u   %02d:%02d", f->day, (int)f->hour,
+                 (int)(f->hour * 60) % 60);
         text(10, 12, 165, 21, gold, buf);
     }
     if (name)

@@ -1,5 +1,6 @@
 /* The title screen: Continue / New / Load / Quit over black, the logo behind (Skyrim's startmenu movie). */
 #include <stdio.h>
+#include "ui/ui_language.h"
 #include <string.h>
 
 #include "save/save.h"
@@ -40,10 +41,10 @@ static int row_slot(const SwfVal *v) {
 static void title_request(const char *n, SwfVal id, int argc, const SwfVal *argv) {
     (void)id;
     if (!strcmp(n, "CONTINUE")) {
-        SwfVal t = swfm_str("Continue from your last saved game?");
+        SwfVal t = swfm_str(ui_zh_hans() ? "读取上次的存档并继续游戏？" : "Continue from your last saved game?");
         swf_delegate(W.p, "ConfirmContinue", 1, &t);
     } else if (!strcmp(n, "NEW")) {
-        SwfVal t = swfm_str("Start a new game?");
+        SwfVal t = swfm_str(ui_zh_hans() ? "开始新游戏？" : "Start a new game?");
         swf_delegate(W.p, "ConfirmNewGame", 1, &t);
     } else if (!strcmp(n, "LOAD") && argc) {
         swf_set(W.p, argv[0], "length", swf_num(0));
