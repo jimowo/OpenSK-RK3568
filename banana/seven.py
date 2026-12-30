@@ -31,7 +31,8 @@ def matrix(log):
 
 def trials(log):
     samples = {}
-    modes = "base box hint query both repeat".split()
+    modes = ("base box rigid depth combo repeat" if "mode=rigid gpu=" in log
+             else "base box hint query both repeat").split()
     for line in log.splitlines():
         if not line.startswith("test7 "):
             continue

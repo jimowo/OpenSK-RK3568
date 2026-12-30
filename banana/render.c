@@ -10,6 +10,7 @@
 #include "world/cull.h"
 #include "world/world.h"
 #include "world/world_clouds.h"
+#include "world/occ_neon.h"
 #include "pipeline.h"
 #include "texture.h"
 #include "gfx/gfx_alloc.h"
@@ -35,6 +36,7 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
+static int depth7, rigid7;
 static int audit, seven, omit, inspect, box, solid_hint, queries;
 static u32 rejected_cloud, accepted_hint, seen_hint, compressed_hint, last_alpha;
 
@@ -122,6 +124,8 @@ void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
     shader_mask = option_on("OSK_MASK_SHADER");
+    depth7 = stage >= 7 && option_on("OSK_DEPTH7");
+    rigid7 = stage >= 7 && option_on("OSK_RIGID7");
     feedback = stage >= 7 && option_on("OSK_FEEDBACK");
     rest7 = option_on("OSK_REST7");
     queries = feedback;
@@ -544,10 +548,17 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (mat->flags & (OSK_MAT_REFRACTION | OSK_MAT_SKY) || mat->shader_class == OSK_SHADER_SKY ||
             (!(mat->flags & OSK_MAT_EFFECT) && mat->diffuse_key && mat->diffuse_key == mat->normal_key))
             return 0;
-        if (box && narrow && !synth && !it->lod && !it->bones && w_cloud_matrix(it->world) &&
-            cloud_outside(frustum.p, pc.model, m->bounds_min, m->bounds_max)) {
-            rejected_cloud++;
-            return 1;
+        if ((box || rigid7 || depth7) && narrow && !synth && !it->lod && !it->bones && it->world &&
+            (m->vertex_format == OSK_VF_STATIC || m->vertex_format == OSK_VF_STATIC_NM)) {
+            int bank = w_cloud_matrix(it->world);
+            int rigid = rigid7 && !(sub->flags & (OSK_SUBMESH_ANIMATED | OSK_SUBMESH_BILLBOARD)) &&
+                        !(mat->flags & (OSK_MAT_TREE_ANIM | OSK_MAT_WATER | OSK_MAT_EFFECT));
+            if (((bank ? box : rigid) && cloud_outside(frustum.p, pc.model, m->bounds_min, m->bounds_max)) ||
+                (bank && depth7 && !v->interior && !v->world_map && !v->local_map && osk_world_occ_neon_active() &&
+                 osk_occ_neon_test_obb_pad(it->world, m->bounds_min, m->bounds_max, 1.f))) {
+                rejected_cloud += bank;
+                return 1;
+            }
         }
         int lighting = classify(v, it, m, sub, mat, synth);
         if (lighting == OFFSCREEN) {
@@ -1086,6 +1097,8 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
  * Rotate order to distribute thermal and scheduling drift across variants. */
 void render_matrix(const OskAppFrame *f, u32 pose) {
     if (option_on("OSK_TRIAL7")) {
+        int depth_trial = option_on("OSK_DEPTH_TRIAL");
+        static const char *cuts[] = {"base", "box", "rigid", "depth", "combo", "repeat"};
         static const char *labels[] = {"base", "box", "hint", "query", "both", "repeat"};
         static OskMeshLodCache prior;
         static u32 rgb[WIDTH * HEIGHT];
@@ -1098,8 +1111,10 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
             for (int j = 0; j < 6; j++) {
                 int k = (j * 5 + r + 6) % 6;
                 box = k == 1 || k == 3 || k == 4;
-                solid_hint = k == 2 || k == 4;
-                queries = k == 3;
+                solid_hint = !depth_trial && (k == 2 || k == 4);
+                queries = !depth_trial && k == 3;
+                depth7 = depth_trial && (k == 3 || k == 4);
+                rigid7 = depth_trial && (k == 2 || k == 4);
                 history = prior;
                 double t = clock_ms();
                 render_start();
@@ -1120,12 +1135,12 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                 fprintf(stderr,
                         "test7 pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u miss=%u pixels=%u "
                         "rejected=%u hints=%u compressed=%u used=%u tail=%u answered=%u hidden=%u\n",
-                        pose, r, labels[k], vk.pass_ms, cpu, stats.draws, stats.triangles, stats.misses, diff,
-                        rejected_cloud, seen_hint, compressed_hint, accepted_hint, last_alpha, queries ? answered : 0,
-                        queries ? hidden : 0);
+                        pose, r, depth_trial ? cuts[k] : labels[k], vk.pass_ms, cpu, stats.draws, stats.triangles,
+                        stats.misses, diff, rejected_cloud, seen_hint, compressed_hint, accepted_hint, last_alpha,
+                        queries ? answered : 0, queries ? hidden : 0);
             }
         history = prior;
-        box = solid_hint = queries = 0;
+        rigid7 = depth7 = box = solid_hint = queries = 0;
         return;
     }
     if (option_on("OSK_TRIAL6")) {
@@ -1204,6 +1219,7 @@ void render_verify(const OskAppFrame *f, u32 frame) {
     int saved = reference, saved_stage = stage, saved_reuse = reuse;
     static OskMeshLodCache prior;
     prior = history;
+    int was_depth = depth7, was_rigid = rigid7;
     int was_feedback = feedback, was_queries = queries;
     checking = 1;
     u32 original_draws = 0;
@@ -1213,6 +1229,8 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         history = prior;
         if (saved_stage == 7) {
             box = i;
+            depth7 = i && was_depth;
+            rigid7 = i && was_rigid;
             feedback = i && was_feedback;
             queries = i && was_queries;
         } else if (saved_stage == 6)
