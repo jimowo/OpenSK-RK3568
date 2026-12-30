@@ -331,6 +331,10 @@ static void ui_context(OskUiContext *c, const OskAppFrame *F) {
 }
 
 static OskQuality Q; /* what this console draws */
+static float panel_scale(float value, float minimum, float maximum) {
+    /* Keep the saved slider value and its upper limit. */
+    return minimum + (value - 1.f) * (maximum - minimum) / (maximum - 1.f);
+}
 static void apply_settings(void) {
     const OskUiSettings *st = osk_ui_settings();
     OskAppOptions o = {.timescale = st->timescale,
@@ -344,8 +348,8 @@ static void apply_settings(void) {
                        .difficulty = st->difficulty,
                        .crosshair = st->crosshair,
                        .floating_markers = st->floating_markers,
-                       .hud_scale = st->hud_scale,
-                       .subtitle_scale = st->subtitle_scale,
+                       .hud_scale = panel_scale(st->hud_scale, 1.25f, OSK_HUD_SCALE_MAX),
+                       .subtitle_scale = panel_scale(st->subtitle_scale, 1.45f, OSK_HUD_SUBTITLE_SCALE_MAX),
                        .autosave_rest = st->autosave_rest,
                        .autosave_wait = st->autosave_wait,
                        .autosave_travel = st->autosave_travel,
@@ -952,7 +956,9 @@ int session_exit(void) {
 void session_draw(float dt) {
     const OskFrameView *mvw;
     OskDrawList *ml;
-    const int alone = osk_ui_model_alone();
+    /* Don't expose the world between the fade and the first loading model. */
+    const int alone = osk_ui_model_alone() ||
+                       (F->transition == OSK_APP_TRANSITION_LOADING && osk_ui_screen() == OSK_UI_NONE);
     const int model = osk_ui_model_draws(&mvw, &ml);
     if (map) {
         if (!map->view.local_map)
@@ -991,6 +997,9 @@ void session_draw(float dt) {
         flush_text_list();
     } else if (osk_ui_box_active()) {
         /* only the box, below */
+    } else if (alone) {
+        /* The loading movie owns the screen, even while its model streams in. */
+        osk_ui_swf_draw();
     } else {
         const OskHudList *gh = osk_app_hud();
         if (gh) {

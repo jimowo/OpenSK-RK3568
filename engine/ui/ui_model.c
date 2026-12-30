@@ -203,7 +203,13 @@ static void scene(const OskUiScene *c, f32 dt) {
     scene_light(&M.view, c->world);
     memcpy(M.world, c->world, sizeof M.world);
     for (u32 k = 0; subs && k < n; k++) push(g, &subs[k]);
+#ifndef OSK_BANANA
     if (subs || !c->model) osk_particles_menu_frame(osk_path_key("meshes/interface/intmenufogparticles.nif"), c->fog, FOG_RUNS, FOG_ALPHA, dt, &M.view, &M.list);
+#else
+    /* The menu fog's palette produces bright pulses on the RGDS. Keep
+     * the 3D logo/loading model, without this decorative particle layer. */
+    (void)dt;
+#endif
 }
 void osk_ui_model_scene(const OskUiScene *c) { M.scene = c; }
 void osk_ui_model_shutdown(void) {

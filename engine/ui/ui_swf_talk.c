@@ -169,7 +169,12 @@ static void size_line(f32 scale) {
     const SwfVal f = field(F_LINE);
     const struct Field *b = &B[F_LINE];
     if (f.t != SWF_OBJ || b->size <= 0.f) return;
+#ifdef OSK_BANANA
+    /* The last line shares its height with Exit. Reserve 68 px on either side. */
+    const f32 w = fminf(b->w * fmaxf(scale, 1.f), 1008.f);
+#else
     const f32 w = scale <= 1.f ? b->w : fminf(b->w * scale, fmaxf(b->w, SUB_MAX_WIDTH));
+#endif
     f32 h = 0.f;
     for (;; scale -= 0.05f) {
         field_format(F_LINE, scale, w);
@@ -177,7 +182,12 @@ static void size_line(f32 scale) {
         if (h <= SUB_MAX_HEIGHT || scale <= 0.5f) break;
     }
     swfm_setn(f, "_x", b->x + (b->w - w) * 0.5f);
+#ifdef OSK_BANANA
+    /* Anchor the text itself about 20 physical pixels from the bottom. */
+    swfm_setn(f, "_y", 404.f - h);
+#else
     swfm_setn(f, "_y", fminf(b->y, SUB_BOTTOM - h));
+#endif
 }
 /* The speaker's name, level with the arrow and no nearer to the choices. */
 static void size_name(f32 scale) {
@@ -237,7 +247,11 @@ static void talk_tick(f32 dt) {
     if (t->speaking) {
         SwfVal v = swfm_str(t->line);
         swf_delegate(W.p, "ShowDialogueText", 1, &v);
+#ifdef OSK_BANANA
+        size_line(osk_ui_dialogue_font_scale() * 1.18f);
+#else
         size_line(osk_ui_dialogue_font_scale());
+#endif
         swf_delegate(W.p, "NotifyVoiceReady", 0, NULL);
         return;
     }

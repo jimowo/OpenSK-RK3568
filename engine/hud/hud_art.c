@@ -366,7 +366,13 @@ int osk_hud_subtitle(OskHudList *o, const char *s) {
     if (!ts.f) return -1;
     ts.shadow = 1;
     const f32 k = s_sub_scale > 1.f ? want / (f32)ts.f->size_px : 1.f;
-    const f32 cx = a->x + a->aux[0] * 0.5f, bottom = a->y + a->aux[1];
+    const f32 cx = a->x + a->aux[0] * 0.5f;
+#ifdef OSK_BANANA
+    /* 4:3 scanout extends 88 virtual pixels below the 544-line stage. */
+    const f32 bottom = 612.f;
+#else
+    const f32 bottom = a->y + a->aux[1];
+#endif
     const f32 bw = fminf(a->aux[0] * s_sub_scale, 760.f) / k, bx = cx - bw * 0.5f;
     const char *st[8];
     u32 ln[8];

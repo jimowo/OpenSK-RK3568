@@ -403,6 +403,35 @@ static void emit(void *user, const SwfQuad *q) {
         if (s_picture > 0) L.host.poly(s_picture, q);
         return;
     }
+#ifdef OSK_BANANA
+    /* Use the 4:3 panel's extra height without changing the map inset. */
+    OskUiScreen screen = k_menus[M.cur].screen;
+    SwfQuad panel = *q;
+    if (screen != OSK_UI_MAP) {
+        float sx = 1.f, sy = 1.27f, ax = 480.f, ay = 272.f;
+        if (screen == OSK_UI_TITLE) {
+            /* Keep the entire menu, including the confirmation and save
+             * panels, on one transform. The studio logo sits separately. */
+            sx = 1.42f;
+            ax = 944.f;
+            if (q->x[0] < 150.f && q->x[1] < 150.f && q->y[0] > 350.f)
+                sx = sy = 1.f;
+        } else if (screen == OSK_UI_LOADING) {
+            ay = 136.f; /* move the loading tip into the lower margin */
+        } else if (screen == OSK_UI_BOX || screen == OSK_UI_TUTORIAL) {
+            sx = sy = 1.23f;
+        }
+        /* A little extra horizontal room inside CJK glyph cells keeps
+         * the taller toolbar and list text close to its original aspect. */
+        const float cx = (q->x[0] + q->x[2]) * .5f;
+        const float stretch = q->img <= SWF_LETTERS && sx == 1.f && sy > sx ? .10f : 0.f;
+        for (int j = 0; j < 4; j++) {
+            panel.x[j] = ax + (q->x[j] - ax) * sx + (q->x[j] - cx) * stretch;
+            panel.y[j] = ay + (q->y[j] - ay) * sy;
+        }
+        q = &panel;
+    }
+#endif
     L.host.poly(ui_swf_quad_image(q, M.img, M.nimg), q);
 }
 int osk_ui_swf_draw(void) {
