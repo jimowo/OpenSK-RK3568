@@ -149,7 +149,8 @@ int main(int argc, char **argv) {
     int verify = option_on("OSK_VERIFY");
     u32 verify_interval = optimization_stage() == 7 ? 23 : 120;
     int matrix =
-        (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) && option_on("OSK_TEST");
+        (option_on("OSK_TRIAL8") || option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) &&
+        option_on("OSK_TEST");
     static const u32 poses8[] = {64, 159, 165, 167, 169, 231}, poses7[] = {64, 159, 168, 231},
                      poses6[] = {64, 159, 231};
     const u32 *poses = option_on("OSK_EIGHT")                                ? poses8

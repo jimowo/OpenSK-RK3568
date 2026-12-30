@@ -1,6 +1,10 @@
 /* Handles are published and removed by the main thread. render_drop queues
  * in-flight GPU storage for retirement when the corresponding fence signals. */
 #include "assets.h"
+#include "asset/mesh_runs.h"
+#include "options.h"
+static int build_sections;
+static size_t section_bytes, section_peak;
 #include "ranges.h"
 #include "gfx/gfx_meshlod.h"
 #include "asset/resource.h"
@@ -39,6 +43,10 @@ static void cancel(void *u, void *cookie) {
     if (p->resident && release_gpu)
         release_gpu(p);
     assets.bytes -= p->bytes;
+    if (p->sections) {
+        section_bytes -= p->sections->bytes;
+        free(p->sections);
+    }
     free(p->materials);
     free(p->cells);
     free(p->layers);
@@ -121,6 +129,14 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
             return 0;
         memcpy(p->cells, cells, bytes);
     }
+    if (build_sections && !cells && m->index_count >= 3 * OSK_RUN_MIN_TRIS && m->vertex_format != OSK_VF_SKINNED) {
+        p->sections = osk_mesh_runs_build(p->data, p->bytes, NULL);
+        if (p->sections) {
+            section_bytes += p->sections->bytes;
+            if (section_bytes > section_peak)
+                section_peak = section_bytes;
+        }
+    }
     return publish(p, &assets.meshes);
 }
 static void rebind(void *u, u32 handle, const OskMaterialTextures *bindings) {
@@ -155,6 +171,7 @@ static u32 texture(void *u, void *cookie, u32 first) {
     return publish(p, &assets.textures);
 }
 const OskGpuApi *assets_open(void (*release)(Payload *)) {
+    build_sections = option_on("OSK_SECTIONS");
     release_gpu = release;
     static const OskGpuApi api = {.mesh_alloc = allocate,
                                   .mesh_alloc_cancel = cancel,
@@ -173,6 +190,8 @@ const OskGpuApi *assets_open(void (*release)(Payload *)) {
     return &api;
 }
 void assets_close(void) {
+    if (build_sections)
+        fprintf(stderr, "section peak=%zu bytes\n", section_peak);
     for (u32 i = 0; i < SLOTS; ++i)
         if (slots[i])
             destroy(NULL, generation[i]);

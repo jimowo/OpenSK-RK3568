@@ -8,6 +8,7 @@ typedef struct Payload {
     OskMaterialTextures *materials;
     OskMeshCellRange *cells;
     OskGpuTexture (*layers)[5];
+    struct OskMeshRuns *sections;
     void *resident;
     _Alignas(16) u8 data[];
 } Payload;

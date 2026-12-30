@@ -282,6 +282,8 @@ static void camera(const OskFrameView *v) {
         if (narrow)
             osk_frustum_from_matrix(&frustum, s.vp);
     }
+    if (section8)
+        osk_run_sides(&sides8, s.vp);
     copy3(s.eye, v->cam_pos, v->time_seconds);
     copy3(s.sun_dir, v->sun_dir, stage >= 2 && !reference ? fminf(4, v->point_light_count) : 4);
     copy3(s.sun, v->sun_color, 0);
@@ -825,6 +827,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             (matrix_mode == NO_STATICS && !synth && !it->lod && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM)) ||
             (matrix_mode == NO_LOD && it->lod))
             return 1;
+        if (section8 && p->sections && !nr && instances == 1 && it->world && !it->lod && !it->bones && !synth &&
+            !blend && !v->local_map && !v->world_map && at && narrow &&
+            !(sub->flags & (OSK_SUBMESH_BILLBOARD | OSK_SUBMESH_ANIMATED)) &&
+            !(mat->flags & (OSK_MAT_TREE_ANIM | OSK_MAT_WATER | OSK_MAT_EFFECT | OSK_MAT_SHADER_ANIM)) &&
+            split8(p->sections, lodlevel, it->submesh, pc.model, m, count, runs, &nr))
+            return 1;
         if (trace8 || eight) {
             int kind = it->lod                                  ? E_LOD
                        : type == OSK_VF_SKINNED                 ? E_ACTOR
@@ -1139,6 +1147,9 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
  * Rotate order to distribute thermal and scheduling drift across variants. */
 void render_matrix(const OskAppFrame *f, u32 pose) {
     if (option_on("OSK_EIGHT")) {
+        const int section_test = option_on("OSK_SECTIONS");
+        static const char *cuts[] = {"base", "whole", "s256", "s512", "s1024", "extra", "measure", "repeat"};
+        const int modes8 = section_test ? 8 : E_COUNT;
         static const char *labels[E_COUNT] = {"base", "static", "actor", "lod",  "fx",   "cut",  "color", "discard",
                                               "half", "b16",    "b32",   "b128", "hot1", "hot2", "hot3",  "repeat"};
         static OskMeshLodCache snap;
@@ -1150,9 +1161,12 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                 f->player_pos[0], f->player_pos[1], f->player_pos[2], f->view.view[8], f->view.view[9],
                 f->view.view[10], pressure, osk_world_occ_neon_active(), assets.live);
         for (int r = -3; r < 16; r++)
-            for (int j = 0; j < (r == -3 ? 1 : E_COUNT); j++) {
+            for (int j = 0; j < (r == -3 ? 1 : modes8); j++) {
                 trace8 = r == -3;
-                eight = trace8 ? 0 : (r + j * 5 + E_COUNT) % E_COUNT;
+                int k = trace8 ? 0 : (r + j * 5 + modes8) % modes8;
+                eight = section_test ? 0 : k;
+                section8 = section_test && k != 7 ? k : 0;
+                inside8 = partial8 = out8 = edge8 = 0;
                 history = snap;
                 double start8 = clock_ms();
                 render_start();
@@ -1171,17 +1185,21 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                                 hot8[i].indices);
                 }
                 if (r < 0) {
-                    if (!eight)
+                    if (!k)
                         memcpy(rgb, out, sizeof rgb);
                     continue;
                 }
+                if (section_test && r == 0 && k == 6)
+                    fprintf(stderr, "segments pose=%u full=%u partial=%u out=%u edgeTris=%u\n", pose, inside8, partial8,
+                            out8, edge8);
                 u32 diff = 0;
                 for (u32 i = 0; i < WIDTH * HEIGHT; i++)
                     diff += !!((out[i] ^ rgb[i]) & 0xffffffu);
                 fprintf(stderr, "eight pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u pixels=%u miss=%u\n",
-                        pose, r, labels[eight], vk.pass_ms, cpu, stats.draws, stats.triangles, diff, stats.misses);
+                        pose, r, section_test ? cuts[k] : labels[eight], vk.pass_ms, cpu, stats.draws, stats.triangles,
+                        diff, stats.misses);
             }
-        eight = trace8 = 0;
+        section8 = eight = trace8 = 0;
         history = snap;
         return;
     }

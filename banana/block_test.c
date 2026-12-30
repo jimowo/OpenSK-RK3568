@@ -26,6 +26,14 @@ int main(void) {
         assert(fabsf(obj - world) < .0001f);
         u64 key = 2ull << 60 | (u64)i << 24 | (u64)i * 137;
         assert(cutout_key(key) >> 60 == 2);
+        assert(cutout_key(key) == cutout_bands(key, 6));
+        for (unsigned bits = 4; bits <= 7; bits++) {
+            u64 x = key | (0x123456789ull << 24);
+            u64 sorted = cutout_bands(x, bits);
+            assert((sorted >> 60) == 2);
+            assert(((sorted >> (24 - bits)) & 0xfffffffffull) == ((x >> 24) & 0xfffffffffull));
+            assert((sorted & ((1ull << (24 - bits)) - 1)) == (x & ((1ull << (24 - bits)) - 1)));
+        }
         assert(cutout_key(key) < cutout_key((2ull << 60) + (1u << 18)));
     }
     float center[3] = {0};

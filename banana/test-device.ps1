@@ -15,7 +15,7 @@ if ($Device -and !(Test-Path -LiteralPath $Identity -PathType Leaf)) { throw "Mi
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $names = @('gfx_test_alloc','gfx_test_sort','gfx_test_lodcut','gfx_test_lodranges',
     'gfx_test_lightset','gfx_test_cpuskin','world_lod_select_test','gfx_test_drawblock',
-    'texture_test','world_cull_test','gfx_test_texlayout','light_slots_test','cache_test','block_test','ranges_test','cloud_test')
+    'texture_test','world_cull_test','gfx_test_texlayout','light_slots_test','cache_test','block_test','ranges_test','cloud_test','mesh_runs_test')
 $common = @('-target','aarch64-linux-gnu.2.28','-O2','-UNDEBUG','-DOSK_HOST=1',
     '-Iengine','-Ishared/include','-Itests','-Itools')
 Push-Location $root
@@ -23,7 +23,7 @@ try {
     foreach ($name in $names) {
         if (Test-Path -LiteralPath "tests/$name.cpp" -PathType Leaf) {
             $source = @("tests/$name.cpp")
-            if ($name -eq 'world_cull_test') {
+            if ($name -eq 'world_cull_test' -or $name -eq 'mesh_runs_test') {
                 $source += @("-L$engine",'-losk_world','-losk_asset','-losk_platform','-losk_core','-lpthread','-lm')
             }
             & $zig c++ -std=c++17 @common @source -o "$bin/$name"
