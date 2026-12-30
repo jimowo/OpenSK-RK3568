@@ -15,7 +15,7 @@ if ($Device -and !(Test-Path -LiteralPath $Identity -PathType Leaf)) { throw "Mi
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $names = @('gfx_test_alloc','gfx_test_sort','gfx_test_lodcut','gfx_test_lodranges',
     'gfx_test_lightset','gfx_test_cpuskin','world_lod_select_test','gfx_test_drawblock',
-    'texture_test','world_cull_test','gfx_test_texlayout','light_slots_test','cache_test','block_test')
+    'texture_test','world_cull_test','gfx_test_texlayout','light_slots_test','cache_test','block_test','ranges_test')
 $common = @('-target','aarch64-linux-gnu.2.28','-O2','-UNDEBUG','-DOSK_HOST=1',
     '-Iengine','-Ishared/include','-Itests','-Itools')
 Push-Location $root
@@ -29,6 +29,7 @@ try {
             & $zig c++ -std=c++17 @common @source -o "$bin/$name"
         } else {
             $source = @("tests/$name.c")
+            if ($name -eq 'ranges_test') { $source = @('banana/ranges_test.c') }
             if ($name -eq 'block_test') { $source = @('banana/block_test.c','-lm') }
             if ($name -eq 'cache_test') { $source = @('banana/cache_test.c') }
             if ($name -eq 'gfx_test_alloc') { $source += 'engine/gfx/gfx_alloc.c' }

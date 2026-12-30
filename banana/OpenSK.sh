@@ -95,11 +95,13 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     case "$mode" in
         material4) export OSK_STAGE=4 OSK_MATERIAL_ORDER=1 ;;
         fixed4) export OSK_STAGE=4 OSK_FIXED_COST=1 ;;
+        trial6) export OSK_STAGE=5 OSK_TRIAL6=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
+        occ6) export OSK_STAGE=5 OSK_OCC_NEON=1 OSK_CORE3=0 OSK_STATIC_OCC=1 OSK_PROFILE_GPU=1 ;;
         matrix6) export OSK_STAGE=5 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         matrix) export OSK_STAGE=4 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;
-        stage[012345]) export OSK_STAGE=${mode#stage} ;;
-        check[12345]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        stage[0123456]) export OSK_STAGE=${mode#stage} ;;
+        check[123456]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
         rgba) export OSK_STAGE=3 OSK_NO_ASTC=1 ;;
         far) export OSK_STAGE=3 OSK_FULL_DISTANCE=1 ;;
         serial) export OSK_STAGE=0 OSK_SERIAL=1 ;;

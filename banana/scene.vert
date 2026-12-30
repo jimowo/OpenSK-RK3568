@@ -41,7 +41,12 @@ void main() {
 #ifdef SKIN
     if(pc.flags.y!=0u) {
         vec3 pos=vec3(0), norm=vec3(0);
-        for (int k=0;k<4;++k) {
+        // Only omit trailing zero lanes. Non-contiguous influences keep
+        // the original addition order, including every non-zero weight.
+        int lanes=4;
+        if(pc.flags.z==66u && boneWeights.z==0.0 && boneWeights.w==0.0)
+            lanes=boneWeights.y==0.0 ? 1 : 2;
+        for (int k=0;k<lanes;++k) {
             uint b=pc.flags.y-1u+indices[k]*3u;
             float w=boneWeights[k];
             if(w>0.0) {
@@ -62,7 +67,7 @@ void main() {
 #endif
     vec3 wp;
 #ifdef SKIN
-    if(pc.flags.z==65u){
+    if(pc.flags.z==65u || pc.flags.z==66u){
         wp=p+vec3(a0.w,a1.w,a2.w);
     }else
 #endif

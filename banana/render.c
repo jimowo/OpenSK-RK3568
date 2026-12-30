@@ -12,6 +12,7 @@
 #include "world/synth_mesh.h"
 #include <osk/mesh_cells.h>
 #include <math.h>
+#include <time.h>
 
 typedef struct Geometry {
     u32 node, base;
@@ -29,6 +30,8 @@ static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
 static int audit;
+static int actor_fix, reorder, reuse, short_skin;
+static float distant_px = 18;
 static struct {
     u32 empty, equal, large, original, smaller, weights[5], bone_bytes, duplicate, n, rejected[3];
     struct {
@@ -106,6 +109,14 @@ VkImageView blank(void) {
 void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
+    actor_fix = stage >= 6 && !option_on("OSK_KEEP_RANGES");
+    reorder = option_on("OSK_SORT_RIGID");
+    reuse = option_on("OSK_REUSE_BONES");
+    short_skin = option_on("OSK_SHORT_SKIN");
+    if (option_on("OSK_LOD21"))
+        distant_px = 21;
+    if (option_on("OSK_LOD24"))
+        distant_px = 24;
     predictive = stage >= 4 && !option_on("OSK_FIXED_COST");
     ordering = stage >= 4 && !option_on("OSK_MATERIAL_ORDER");
     fprintf(stderr, "render stage=%d\n", stage);
@@ -261,6 +272,12 @@ static void camera(const OskFrameView *v) {
     }
     memcpy(scene[vk.slot].map, &s, sizeof s);
 }
+static struct CachedBones {
+    const float *source;
+    float model[12];
+    u32 n, slot;
+} prior_bones[512];
+static u32 reused, uploaded;
 static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *it, const float *model) {
     if (!it->bones || !(m->flags & OSK_MESH_F_SKINNED) || !fits(p, m->reserved[0], 1, sizeof(OskSkinHeader)))
         return 0;
@@ -286,6 +303,23 @@ static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *
         }
     }
     u32 slot = bone_tail / 16 + 1;
+    if (reuse) {
+        /* The palette is already gathered in submesh order. Only reuse
+         * byte-identical ordered transforms during the same world pass. */
+        u32 key;
+        memcpy(&key, it->bones + 3, 4);
+        struct CachedBones *entry = &prior_bones[((key >> 5) ^ n) % 512];
+        if (entry->n == n && !memcmp(entry->model, model, 48) && !memcmp(entry->source, it->bones, n * 48)) {
+            reused++;
+            stats.skinned++;
+            return entry->slot;
+        }
+        entry->source = it->bones;
+        entry->n = n;
+        entry->slot = slot;
+        memcpy(entry->model, model, 48);
+    }
+    uploaded += n * 48;
     float *dst = (float *)(bones[vk.slot].map + bone_tail);
     if (stage >= 3) {
         /* Compose the linear part only. Add camera-relative translation
@@ -365,6 +399,8 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
                       : osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
     int actor = m->vertex_format == OSK_VF_SKINNED;
     float h = 128.f * k;
+    if (actor && actor_fix && h > 45 && p->face_mesh)
+        return 0;
     if (actor && (h > 200 || (h > 45 && (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_EYE))))
         return 0;
     float threshold = actor ? 2.f : it->lod ? 3.f : 2.f;
@@ -375,11 +411,12 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
         /* Like the Vita renderer, keep mountain silhouettes independent of
          * the frame governor. Stay below its 24 px block error limit. */
         if (it->lod && !v->world_map && !v->local_map)
-            threshold = .75f * OSK_LODBLK_PX;
+            threshold = distant_px;
         else if (!it->lod && !actor && radius < 120.f)
             threshold += (predictive ? 8.f : 6.f) * pressure * fminf(1.f, (120.f - radius) / 65.f);
     }
-    u32 lv = osk_meshlod_select_cached(&history, it->world, it->mesh, t->error, t->level_count, k, threshold);
+    u32 lv = osk_meshlod_select_cached(actor && actor_fix ? NULL : &history, it->world, it->mesh, t->error,
+                                       t->level_count, k, threshold);
     if (actor && h >= 110 && lv > 1)
         lv = 1;
     if (!lv)
@@ -397,6 +434,16 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
             ga.equal++;
         else
             ga.original++;
+    }
+    if (actor && actor_fix) {
+        if (!(p->valid_rows & (1u << (lv - 1))))
+            return 0;
+        if (r.index_count < *count)
+            stats.saved += (*count - r.index_count) / 3;
+        *io += 2 * r.index_first;
+        *count = r.index_count;
+        stats.actor_lod++;
+        return lv;
     }
     if (!r.index_count || r.index_count >= *count || r.index_count % 3 ||
         (u64)m->index_offset + 2ull * ((u64)r.index_first + r.index_count) > p->bytes)
@@ -481,7 +528,9 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (stage && !synth && !v->world_map && !v->local_map) {
             u32 offset = base + m->index_offset;
             lodlevel = reduce_mesh(v, it, p, m, mat, &offset, &count);
-            if (count != sub->index_count)
+            if (!count && lodlevel)
+                return 1;
+            if (lodlevel)
                 io = offset;
         }
         int type = m->vertex_format;
@@ -528,7 +577,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             stats.subsets++;
         if (m->vertex_format == OSK_VF_SKINNED)
             pc.flags[1] = palette(p, m, it, pc.model);
-        pc.flags[2] = stage >= 3 && type == OSK_VF_SKINNED && pc.flags[1] ? 65 : synth;
+        pc.flags[2] = stage >= 3 && type == OSK_VF_SKINNED && pc.flags[1] ? (short_skin ? 66 : 65) : synth;
         if (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_HAIR)
             memcpy(&pc.flags[3], it->actor_tint, 4);
         pc.extra[3] = mat->env_scale;
@@ -745,6 +794,9 @@ void render_start(void) {
     overlay_begin();
 }
 void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp_count) {
+    if (reuse)
+        memset(prior_bones, 0, sizeof prior_bones);
+    reused = uploaded = 0;
     camera(v);
     if ((!v->interior && v->sky_mode != OSK_SKY_NONE) || v->sky_mode == OSK_SKY_INDOORS) {
         pipes_bind(SKY, SOLID);
@@ -764,6 +816,11 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
             (key >> 60) == OSK_PASS_ALPHA_TEST) {
             key = cutout_key(key);
             stats.ordered++;
+        }
+        if (reorder && !reference && list->items[j].pass == OSK_PASS_OPAQUE && !list->items[j].lod &&
+            !list->items[j].bones && (key >> 60) == 0) {
+            const OskDrawItem *d = list->items + j;
+            key = ((key & 0xfc0000000000000ull) | ((key & 0xfc0000ull) << 30) | ((u64)d->mesh << 16) | d->submesh);
         }
         keys[0][n++] = key;
     }
@@ -833,9 +890,65 @@ void render_close(void) {
     vk_close();
 }
 
+static double clock_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000. + ts.tv_nsec * 1e-6;
+}
+static void geometry_trials(const OskAppFrame *f, u32 pose) {
+    static const char *label[] = {"base", "ranges", "order", "bones", "short", "lod21", "lod24", "combo"};
+    static OskMeshLodCache saved;
+    static u32 pixels[WIDTH * HEIGHT];
+    saved = history;
+    const int old_actor = actor_fix, old_order = reorder, old_reuse = reuse, old_skin = short_skin;
+    const float old_px = distant_px;
+    fprintf(stderr, "trial-view pose=%u pos=%.1f,%.1f,%.1f dir=%.5f,%.5f,%.5f pressure=%.3f\n", pose, f->player_pos[0],
+            f->player_pos[1], f->player_pos[2], f->view.view[8], f->view.view[9], f->view.view[10], pressure);
+    for (int r = -2; r < 16; r++)
+        for (int j = 0; j < 8; j++) {
+            int k = (r + j * 3 + 8) % 8;
+            actor_fix = k == 1 || k == 7;
+            reorder = k == 2 || k == 7;
+            reuse = k == 3 || k == 7;
+            short_skin = k == 4 || k == 7;
+            distant_px = k == 5 ? 21 : k == 6 ? 24 : 18;
+            history = saved;
+            double start = clock_ms();
+            render_start();
+            render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+            double cpu = clock_ms() - start;
+            render_submit();
+            const u32 *out = render_wait();
+            if (!out || !(vk.pass_ms > 0))
+                exit(4);
+            if (r < 0) {
+                if (!k)
+                    memcpy(pixels, out, sizeof pixels);
+                continue;
+            }
+            u32 changed = 0;
+            for (u32 i = 0; i < WIDTH * HEIGHT; i++)
+                changed += !!((out[i] ^ pixels[i]) & 0xffffffu);
+            fprintf(stderr,
+                    "trial pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u skin=%u bytes=%u reuse=%u "
+                    "miss=%u pixels=%u\n",
+                    pose, r, label[k], vk.pass_ms, cpu, stats.draws, stats.triangles, stats.skinned, uploaded, reused,
+                    stats.misses, changed);
+        }
+    history = saved;
+    actor_fix = old_actor;
+    reorder = old_order;
+    reuse = old_reuse;
+    short_skin = old_skin;
+    distant_px = old_px;
+}
 /* Repeat the same immutable draw list without presenting diagnostic frames.
  * Rotate order to distribute thermal and scheduling drift across variants. */
 void render_matrix(const OskAppFrame *f, u32 pose) {
+    if (option_on("OSK_TRIAL6")) {
+        geometry_trials(f, pose);
+        return;
+    }
     static const char *names[MATRIX_COUNT] = {"base",    "flat", "discard", "texture", "lights", "actors",
                                               "statics", "lod",  "terrain", "blend",   "half"};
     static OskMeshLodCache frozen;
@@ -885,7 +998,7 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
  * this test. Neither image leaves memory. */
 void render_verify(const OskAppFrame *f, u32 frame) {
     static u32 first[WIDTH * HEIGHT], second[WIDTH * HEIGHT];
-    int saved = reference, saved_stage = stage;
+    int saved = reference, saved_stage = stage, saved_reuse = reuse;
     static OskMeshLodCache prior;
     prior = history;
     u32 original_draws = 0;
@@ -893,7 +1006,9 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         /* check5 isolates the blend shaders. Keep earlier culling, ordering
          * and LOD decisions identical in both passes. */
         history = prior;
-        if (saved_stage == 5)
+        if (saved_stage == 6)
+            reuse = i;
+        else if (saved_stage == 5)
             stage = 4 + i;
         else
             reference = !i;
@@ -910,6 +1025,7 @@ void render_verify(const OskAppFrame *f, u32 frame) {
     if (saved_stage == 5)
         fprintf(stderr, "palette fast=%u merged=%u\n", stats.fast_palette, stats.mixed_batch);
     stage = saved_stage;
+    reuse = saved_reuse;
     history = prior;
     reference = saved;
     u32 changed = 0, above_one = 0;

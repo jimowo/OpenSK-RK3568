@@ -1,6 +1,7 @@
 /* Handles are published and removed by the main thread. render_drop queues
  * in-flight GPU storage for retirement when the corresponding fence signals. */
 #include "assets.h"
+#include "ranges.h"
 #include "gfx/gfx_meshlod.h"
 #include "asset/resource.h"
 #include <osk/mesh_cells.h>
@@ -100,6 +101,23 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
     const OskResMeshIoHint *hint = osk_res_mesh_io_hint();
     const OskMeshLodTable *lt = osk_meshlod_table(m, p->bytes);
     u32 levels = 1 + (lt ? lt->level_count : 0);
+    p->valid_rows = p->face_mesh = 0;
+    if (lt && m->vertex_format == OSK_VF_SKINNED && m->reserved[1] >= sizeof(OskActorLodHeader)) {
+        const OskMaterial *mat = (const void *)(p->data + m->material_offset);
+        for (u32 j = 0; j < m->submesh_count; j++) {
+            u32 type = mat[s[j].material].shader_class;
+            if (type == OSK_SHADER_SKIN || type == OSK_SHADER_EYE)
+                p->face_mesh = 1;
+        }
+        u32 off = m->reserved[1] - sizeof(OskActorLodHeader);
+        const OskActorLodHeader *a = (const void *)(p->data + off);
+        u64 begin = (u64)off + a->index_offset;
+        if (a->magic == OSK_ACTORLOD_MAGIC && begin >= m->index_offset && begin + 2ull * a->index_count <= p->bytes)
+            for (u32 j = 0; j < lt->level_count; j++)
+                if (actor_row(osk_meshlod_ranges(lt) + j * m->submesh_count, s, m->submesh_count,
+                              (begin - m->index_offset) / 2, a->index_count))
+                    p->valid_rows |= 1u << j;
+    }
     if (!cells && hint && hint->btr_cell_count == levels * m->submesh_count)
         cells = hint->btr_cells;
     if (cells && m->submesh_count) {

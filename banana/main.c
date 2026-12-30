@@ -1,4 +1,6 @@
 #include "options.h"
+#include "world/world.h"
+#include "actor/actor.h"
 #include "profile.h"
 #include "app/app.h"
 #include "display.h"
@@ -128,6 +130,9 @@ int main(int argc, char **argv) {
         goto done;
     }
     initialized = 1;
+    int occ = option_on("OSK_STATIC_OCC");
+    if (occ)
+        osk_actors_set_occ_test(NULL);
     if (!session_open(cfg.data_root, mode ? mode : (graphics ? NULL : "river"))) {
         fprintf(stderr, "session: cannot start save worker\n");
         goto done;
@@ -135,7 +140,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
-    int matrix = option_on("OSK_MATRIX") && option_on("OSK_TEST");
+    int matrix = (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6")) && option_on("OSK_TEST");
     static const u32 poses[] = {64, 159, 231};
     unsigned pose = 0;
     int serial = option_on("OSK_SERIAL") || verify || matrix;
@@ -215,6 +220,11 @@ int main(int argc, char **argv) {
                     stats.skipped, stats.misses, assets.live, (int)osk_ui_screen(), stats.quads, stats.particles,
                     stats.culled, stats.sun_only, stats.lod, stats.actor_lod, stats.back, stats.saved,
                     stats.terrain_lod, stats.batched, end - start);
+            if (occ) {
+                const OskWorldStats *s = osk_world_stats();
+                fprintf(stderr, "occ active=%d tested=%u culled=%u draws=%u us=%u\n", osk_world_occ_neon_active(),
+                        s->occ_refs_tested, s->occ_refs_culled, s->occ_draws_culled, s->occ_us);
+            }
             double scale = 1000.0 / (frames - old_frames);
             if (graphics && !osk_ui_active() && !verify)
                 fprintf(stderr, "pressure=%.3f terrain=%u distant=%u actor=%u other=%u\n",
