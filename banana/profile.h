@@ -10,6 +10,11 @@ static inline void rgds_quality(OskQuality *q, OskQualityId id) {
     q->lod_switch_cells[0] = 1.35f;
     q->lod_switch_cells[1] = 3.f;
     q->lod_switch_cells[2] = 7.f;
+    if (option_on("OSK_NEAR_SWITCH")) {
+        q->lod_switch_cells[0] = 1.25f;
+        q->lod_switch_cells[1] = 2.5f;
+        q->lod_switch_cells[2] = 6.f;
+    }
     q->lod_radius_cells = 22.f;
     q->lod_obj_radius_cells = 10.f;
     q->tree_lod_cells = 6.f;

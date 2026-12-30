@@ -31,7 +31,7 @@ static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
 static int audit;
-static int actor_fix, reorder, reuse, short_skin;
+static int shader_mask, actor_fix, reorder, reuse, short_skin;
 static float distant_px = 18;
 static struct {
     u32 empty, equal, large, original, smaller, weights[5], bone_bytes, duplicate, n, rejected[3];
@@ -110,6 +110,7 @@ VkImageView blank(void) {
 void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
+    shader_mask = option_on("OSK_MASK_SHADER");
     actor_fix = stage >= 6 && !option_on("OSK_KEEP_RANGES");
     reorder = option_on("OSK_SORT_RIGID");
     reuse = option_on("OSK_REUSE_BONES");
@@ -393,7 +394,8 @@ static int mirrored(const float *w) {
 static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Payload *p, const OskMeshHeader *m,
                        const OskMaterial *mat, u32 *io, u32 *count) {
     const OskMeshLodTable *t = osk_meshlod_table(m, p->bytes);
-    if (!t || (it->lod && (it->lod_cell_mask || it->lod_cut) && (stage < 3 || !p->cells || !it->lod_cell_mask)))
+    if (!t || (it->lod && (it->lod_cell_mask || it->lod_cut) &&
+               (stage < 3 || shader_mask || !p->cells || !it->lod_cell_mask)))
         return 0;
     float proj = HEIGHT * .5f * fabsf(v->proj[5]);
     float k = it->lod ? osk_meshlod_k_block(it->world, m->sphere, m->bounds_min, m->bounds_max, v->cam_pos, proj)
@@ -610,7 +612,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 return 0;
             views[1] = tex(bind->env);
         }
-        if (it->lod && it->lod_cell_mask && p->cells) {
+        if (it->lod && it->lod_cell_mask && p->cells && !shader_mask) {
             u32 skipped = 0;
             nr = osk_mesh_cell_runs(p->cells + lodlevel * m->submesh_count + it->submesh, it->lod_cell_mask, runs,
                                     &skipped);

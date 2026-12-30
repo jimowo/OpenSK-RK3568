@@ -9,6 +9,8 @@
 #include "vs_particle.h"
 #include "vs_land.h"
 #include "vs_skin.h"
+#include "vs_short.h"
+#include "vs_short_sun.h"
 #include "vs_sky.h"
 #include "vs_ui.h"
 #include "fs_scene.h"
@@ -216,8 +218,10 @@ void pipes_open(Buffer *scene, Buffer *bones) {
             vkUpdateDescriptorSets(vk.device, 1, &w, 0, NULL);
         }
     }
-    VkShaderModule vs[] = {MODULE(vs_sky),  MODULE(vs_scene), MODULE(vs_scene),   MODULE(vs_skin),
-                           MODULE(vs_land), MODULE(vs_ui),    MODULE(vs_particle)};
+    int trial_skin = option_on("OSK_TRIAL6") || option_on("OSK_SHORT_SKIN");
+    VkShaderModule vs[] = {
+        MODULE(vs_sky),  MODULE(vs_scene), MODULE(vs_scene),   trial_skin ? MODULE(vs_short) : MODULE(vs_skin),
+        MODULE(vs_land), MODULE(vs_ui),    MODULE(vs_particle)};
     VkShaderModule fs[] = {MODULE(fs_sky),  MODULE(fs_scene), MODULE(fs_scene), MODULE(fs_scene),
                            MODULE(fs_land), MODULE(fs_ui),    MODULE(fs_scene)};
     for (int i = 0; i < TYPES; i++) {
@@ -230,7 +234,8 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                 pipes[0][c][i][j] = create(c, i, j, vs[i], fs[i]);
             }
             if (i == OSK_VF_STATIC || i == OSK_VF_STATIC_NM || i == OSK_VF_SKINNED) {
-                VkShaderModule cheap = i == OSK_VF_SKINNED ? MODULE(vs_skin_sun) : MODULE(vs_sun);
+                VkShaderModule cheap =
+                    i == OSK_VF_SKINNED ? (trial_skin ? MODULE(vs_short_sun) : MODULE(vs_skin_sun)) : MODULE(vs_sun);
                 VkShaderModule solid = MODULE(fs_sun);
                 pipes[0][c][i][SUN] = create(c, i, SUN, cheap, solid);
                 pipes[0][c][i][SUN_CUT] = create(c, i, SUN_CUT, cheap, fs[i]);
