@@ -1,6 +1,6 @@
 # 第六阶段计划 · RK3568 几何与提交成本
 
-状态为待执行。保留 phase5 分支 38370ba 与设备程序 cc5c398，实施时新建 phase6 分支。上游比对版本为 [ef6051c](https://github.com/j-w-i/OpenSK-Vita/tree/ef6051cd83ec1f78761ded45eabd8513159eb34a)。不修改旧 Skyrim 端口、正式存档或个人数据。仅在本地使用转换文件，提交范围限源码、合成测试和统计文档。
+已执行，见[真机复盘与未达标项](PHASE6.md)。以下保留原计划。保留 phase5 分支 38370ba 与设备程序 cc5c398，实施时新建 phase6 分支。上游比对版本为 [ef6051c](https://github.com/j-w-i/OpenSK-Vita/tree/ef6051cd83ec1f78761ded45eabd8513159eb34a)。不修改旧 Skyrim 端口、正式存档或个人数据。仅在本地使用转换文件，提交范围限源码、合成测试和统计文档。
 
 ## 基线与目标
 
