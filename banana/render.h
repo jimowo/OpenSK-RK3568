@@ -14,6 +14,7 @@ void render_matrix(const OskAppFrame *f, u32 pose);
 void render_verify(const OskAppFrame *f, u32 frame);
 void render_submit(void);
 const u32 *render_wait(void);
+void render_invalidate_clouds(void);
 void render_close(void);
 int ui_image(const SwfImage *im);
 void ui_free(int id);

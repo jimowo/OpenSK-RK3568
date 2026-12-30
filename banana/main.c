@@ -141,6 +141,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
+    u32 verify_interval = option_on("OSK_FEEDBACK") ? 24 : 120;
     int matrix =
         (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) && option_on("OSK_TEST");
     const u32 poses[] = {64, 159, (option_on("OSK_SEVEN") || option_on("OSK_TRIAL7")) ? 168 : 231, 231};
@@ -163,6 +164,8 @@ int main(int argc, char **argv) {
         double t = now();
         float dt = graphics ? fminf(.1f, fmaxf(.001f, t - last)) : 1.f / 30.f;
         last = t;
+        if (quick || osk_ui_active())
+            render_invalidate_clouds();
         const OskAppFrame *f = session_step(in, quick, dt);
         if (!f) {
             error = 1;
@@ -174,7 +177,7 @@ int main(int argc, char **argv) {
         if (graphics) {
             double a = now();
             game += a - t;
-            if (verify && !(frames % 120) && !osk_ui_active() && f->draws.count)
+            if (verify && !(frames % verify_interval) && !osk_ui_active() && f->draws.count)
                 render_verify(f, frames);
             if (!verify && !osk_ui_active())
                 render_predict(f->draws.count);

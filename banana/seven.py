@@ -29,6 +29,30 @@ def matrix(log):
             print(p, m, *(f"{v:.3f}" for v in (median(x[0] for x in b), *delta[:2])), *delta[2:])
 
 
+def trials(log):
+    samples = {}
+    modes = "base box hint query both repeat".split()
+    for line in log.splitlines():
+        if not line.startswith("test7 "):
+            continue
+        data = dict(entry.split("=") for entry in line.split()[1:])
+        key = int(data["pose"]), int(data["round"]), data["mode"]
+        if key in samples or int(data["miss"]) or float(data["gpu"]) <= 0:
+            raise ValueError(key)
+        samples[key] = data
+    if set(samples) != {(p, r, m) for p in POSES for r in range(12) for m in modes}:
+        raise ValueError("missing or unexpected trial")
+    print("pose mode savedGPU savedRecord removedCalls removedTris maxChanged rejected hints ASTC used tail answered hidden")
+    for p in POSES:
+        for m in modes:
+            rows = [samples[p, r, m] for r in range(12)]
+            delta = [median(float(samples[p, r, "base"][k]) - float(row[k])
+                            for r, row in enumerate(rows)) for k in ("gpu", "cpu", "draws", "tris")]
+            print(p, m, *(round(x, 3) for x in delta), max(int(row["pixels"]) for row in rows),
+                  *(int(median(int(row[k]) for row in rows))
+                    for k in ("rejected", "hints", "compressed", "used", "tail", "answered", "hidden")))
+
+
 def pace(log, start, end):
     head = re.search(r"^scan events=(\d+) clock=(\d+) htotal=(\d+) vtotal=(\d+)$", log, re.M)
     events = [(int(s), int(t)) for s, t in re.findall(r"^flip (\d+) (-?\d+)$", log, re.M)]
@@ -62,7 +86,9 @@ if __name__ == "__main__":
         session = last_run(path)
         if "OpenSK status=0" not in session or "OpenSK: restored panfrost" not in session:
             raise ValueError("no clean exit")
-        if "\nseven pose=" in session:
+        if "\ntest7 pose=" in session:
+            trials(session)
+        elif "\nseven pose=" in session:
             print("pose mode GPUms savedGPU savedRecord removedCalls removedTris")
             matrix(session)
         else:

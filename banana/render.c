@@ -122,6 +122,9 @@ void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
     shader_mask = option_on("OSK_MASK_SHADER");
+    feedback = stage >= 7 && option_on("OSK_FEEDBACK");
+    rest7 = option_on("OSK_REST7");
+    queries = feedback;
     box = stage >= 7 && !option_on("OSK_NO_BOX");
     solid_hint = option_on("OSK_SOLID_HINT");
     actor_fix = stage >= 6 && !option_on("OSK_KEEP_RANGES");
@@ -813,6 +816,27 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         stats.back += back;
         pipes_geometry(type, mode, back);
     }
+    CloudSlot *q = qs + vk.slot;
+    int ask = queries && q->pool && q->count < CLOUD_MAX && w_cloud_matrix(it->world);
+    if (feedback) {
+        ask = ask && instances == 1 && !nr && !v->interior && !v->world_map && !v->local_map && !it->lod &&
+              !it->bones && views[0] != white.view && views[1] != white.view;
+        if (ask) {
+            CloudKey key = {0};
+            key.placement = (uintptr_t)it->world;
+            key.image[0] = (uintptr_t)views[0];
+            key.image[1] = (uintptr_t)views[1];
+            key.mesh = it->mesh;
+            key.part = it->submesh;
+            key.offset = io;
+            key.count = count;
+            memcpy(key.model, it->world, sizeof key.model);
+            memcpy(key.tint, it->tint, 4);
+            memcpy(key.uv, pc.uv, sizeof key.uv);
+            if (skip7(&key, v->cam_pos, v->view + 8, q))
+                return 1;
+        }
+    }
     pipes_textures(views, clamp);
     pipes_push(&pc);
     vkCmdBindVertexBuffers(vk.cmd[1], 0, streams, streams_buf, offsets);
@@ -846,12 +870,11 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 }
             }
         }
-        CloudSlot *q = qs + vk.slot;
-        int ask = queries && q->pool && q->count < CLOUD_MAX && w_cloud_matrix(it->world);
-        if (ask)
+
+        if (ask && !checking)
             vkCmdBeginQuery(vk.cmd[1], q->pool, q->count, 0);
         vkCmdDrawIndexed(vk.cmd[1], runs[i].index_count, instances, runs[i].index_first, 0, 0);
-        if (ask)
+        if (ask && !checking)
             vkCmdEndQuery(vk.cmd[1], q->pool, q->count++);
         u32 category = m->magic == OSK_TERRAIN_MAGIC ? 0 : it->lod ? 1 : m->vertex_format == OSK_VF_SKINNED ? 2 : 3;
         stats.category[category] += instances * runs[i].index_count / 3;
@@ -864,7 +887,7 @@ void render_start(void) {
     stats = (RenderStats){0};
     bone_tail = fx_tail = 0;
     vk_begin();
-    if (queries)
+    if (queries && !checking)
         query_begin_frame();
     rejected_cloud = accepted_hint = seen_hint = compressed_hint = last_alpha = 0;
     recording = 1;
@@ -878,9 +901,12 @@ void render_start(void) {
 }
 static const u8 *probe_hidden;
 void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp_count) {
+
     if (reuse)
         memset(prior_bones, 0, sizeof prior_bones);
     reused = uploaded = 0;
+    if (feedback && !checking && (v->interior || v->world_map || v->local_map))
+        invalidate7();
     camera(v);
     if ((!v->interior && v->sky_mode != OSK_SKY_NONE) || v->sky_mode == OSK_SKY_INDOORS) {
         pipes_bind(SKY, SOLID);
@@ -916,6 +942,8 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
     for (u32 j = 0; j < n; j++)
         if (!draw(v, &list->items[order[side][j]], list->items, order[side], &j, n))
             stats.skipped++;
+    if (feedback && !checking && !(tick7 % 120))
+        fprintf(stderr, "cloud7 frame=%u asked=%u hidden=%u skipped=%u\n", tick7, answered, hidden, skipped7);
     if (fp_count && fp < list->count) {
         VkClearAttachment clear = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue.depthStencil = {1, 0}};
         VkClearRect rect = {.rect = {{0, 0}, {WIDTH, HEIGHT}}, .layerCount = 1};
@@ -961,6 +989,10 @@ void render_submit(void) {
     submitted = vk.slot;
     vk_submit();
     recording = 0;
+}
+void render_invalidate_clouds(void) {
+    if (feedback)
+        invalidate7();
 }
 void render_close(void) {
     overlay_close();
@@ -1172,14 +1204,18 @@ void render_verify(const OskAppFrame *f, u32 frame) {
     int saved = reference, saved_stage = stage, saved_reuse = reuse;
     static OskMeshLodCache prior;
     prior = history;
+    int was_feedback = feedback, was_queries = queries;
+    checking = 1;
     u32 original_draws = 0;
     for (int i = 0; i < 2; i++) {
         /* check5 isolates the blend shaders. Keep earlier culling, ordering
          * and LOD decisions identical in both passes. */
         history = prior;
-        if (saved_stage == 7)
+        if (saved_stage == 7) {
             box = i;
-        else if (saved_stage == 6)
+            feedback = i && was_feedback;
+            queries = i && was_queries;
+        } else if (saved_stage == 6)
             reuse = i;
         else if (saved_stage == 5)
             stage = 4 + i;
@@ -1199,6 +1235,9 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         fprintf(stderr, "palette fast=%u merged=%u\n", stats.fast_palette, stats.mixed_batch);
     stage = saved_stage;
     reuse = saved_reuse;
+    checking = 0;
+    feedback = was_feedback;
+    queries = was_queries;
     history = prior;
     reference = saved;
     u32 changed = 0, above_one = 0;

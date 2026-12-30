@@ -101,6 +101,9 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         mask6) export OSK_STAGE=5 OSK_MASK_SHADER=1 ;;
         occ6) export OSK_STAGE=5 OSK_OCC_NEON=1 OSK_CORE3=0 OSK_STATIC_OCC=1 OSK_PROFILE_GPU=1 ;;
         trial7) export OSK_STAGE=6 OSK_TRIAL7=1 OSK_INSPECT=1 OSK_SERIAL=1 OSK_PROFILE_GPU=1 OSK_SECONDS=240 ;;
+        seen7) export OSK_STAGE=7 OSK_FLIPS=1 OSK_FEEDBACK=1 ;;
+        rest7) export OSK_STAGE=7 OSK_FLIPS=1 OSK_FEEDBACK=1 OSK_REST7=1 ;;
+        guard7) export OSK_STAGE=7 OSK_SERIAL=1 OSK_VERIFY=1 OSK_FEEDBACK=1 ;;
         pace7) export OSK_STAGE=7 OSK_FLIPS=1 ;;
         inspect7) export OSK_STAGE=6 OSK_INSPECT=1 OSK_FLIPS=1 OSK_SECONDS=30 ;;
         pace6) export OSK_STAGE=6 OSK_FLIPS=1 ;;

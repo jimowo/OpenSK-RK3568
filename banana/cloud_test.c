@@ -1,4 +1,5 @@
 #include "cloud.h"
+#include "visibility.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void) {
@@ -20,5 +21,20 @@ int main(void) {
     model[3] = 0;
     model[7] = -140;
     assert(cloud_outside(planes, model, lo, hi));
+    CloudHistory h = {.asked = 12, .epoch = 3};
+    cloud_answer(&h, 2, 1);
+    assert(!h.zeros);
+    cloud_answer(&h, 3, 1);
+    assert(!cloud_skip(&h, 13, 0));
+    cloud_answer(&h, 3, 1);
+    assert(cloud_skip(&h, 15, 0) && !cloud_skip(&h, 16, 0));
+    for (int i = 0; i < 8; i++)
+        cloud_answer(&h, 3, 1);
+    assert(cloud_skip(&h, 27, 1) && !cloud_skip(&h, 28, 1));
+    cloud_answer(&h, 3, 0);
+    assert(!cloud_skip(&h, 13, 1));
+    const float zero[3] = {0}, turn[3] = {.02f, 0, 0}, jump[3] = {65, 0, 0};
+    assert(changed_view(&h, jump, zero) && changed_view(&h, zero, turn));
+    assert(!changed_view(&h, zero, zero));
     puts("cloud OK");
 }
