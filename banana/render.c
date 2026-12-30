@@ -393,7 +393,8 @@ enum { FULL_SHADER = 15, NO_LAMPS = 0, OFFSCREEN = -1 };
 static int light_set(int mask) {
     return stage >= 4 ? mask & 15 : mask ? FULL_SHADER : NO_LAMPS;
 }
-static int bounds8;
+static int bounds8, skin8;
+static u32 min8;
 static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshHeader *m, const OskSubmesh *sub,
                     const OskMaterial *mat, u32 synth) {
     if (reference || synth || mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER))
@@ -401,8 +402,8 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
     if (m->vertex_format == OSK_VF_SKINNED) {
         return light_set(osk_actor_pl_sphere_mask(m->sphere, it->world, v->point_lights, v->point_light_count));
     }
-    if (bounds8 && narrow && !v->interior && !v->local_map && !v->world_map && osk_world_occ_neon_active() &&
-        it->pass <= OSK_PASS_ALPHA_TEST && !(mat->flags & OSK_MAT_ALPHA_BLEND) &&
+    if (bounds8 && sub->index_count >= min8 && narrow && !v->interior && !v->local_map && !v->world_map &&
+        osk_world_occ_neon_active() && it->pass <= OSK_PASS_ALPHA_TEST && !(mat->flags & OSK_MAT_ALPHA_BLEND) &&
         !(sub->flags & OSK_SUBMESH_ANIMATED)) {
         int cut = (mat->flags & OSK_MAT_ALPHA_TEST) || it->pass == OSK_PASS_ALPHA_TEST;
         int selected = it->lod ? (bounds8 == 4 && cut) || bounds8 == 5
@@ -602,6 +603,17 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 return 1;
             if (lodlevel)
                 io = offset;
+        }
+        if (skin8 && p->posed && it->bones && it->world && !it->lod && !synth && count >= 300 && !v->interior &&
+            narrow && !v->local_map && !v->world_map && mat->shader_class != OSK_SHADER_EYE &&
+            mat->shader_class != OSK_SHADER_SKIN && at && it->pass <= OSK_PASS_ALPHA_TEST) {
+            Extent8 b;
+            if (posed8(p->posed + it->submesh, it->bones, &b)) {
+                if (cloud_outside(frustum.p, pc.model, b.lo, b.hi) ||
+                    (skin8 >= 2 && osk_world_occ_neon_active() &&
+                     osk_occ_neon_test_obb_pad(it->world, b.lo, b.hi, 1.f)))
+                    return 1;
+            }
         }
         int type = m->vertex_format;
         if (synth == OSK_SYNTH_PARTICLE || synth == OSK_SYNTH_RIBBON) {
@@ -1195,6 +1207,8 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
     if (option_on("OSK_EIGHT")) {
         const int section_test = option_on("OSK_SECTIONS");
         static const char *cuts[] = {"base", "whole", "s256", "s512", "s1024", "extra", "measure", "repeat"};
+        const int pose_test = option_on("OSK_POSED");
+        static const char *skin_modes[] = {"base", "side", "posed", "large", "medium", "joint", "all", "repeat"};
         const int ext_test = option_on("OSK_EXTENTS");
         static const char *ranges[] = {"base", "trees", "cutnear", "near", "cutfar", "far", "combo", "repeat"};
         const int modes8 = section_test || ext_test ? 8 : E_COUNT;
@@ -1214,6 +1228,11 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                 int k = trace8 ? 0 : (r + j * 5 + modes8) % modes8;
                 eight = section_test || ext_test ? 0 : k;
                 bounds8 = ext_test && k != 7 ? k : 0;
+                if (pose_test) {
+                    skin8 = k == 1 ? 1 : (k == 2 || k == 5 || k == 6) ? 2 : 0;
+                    bounds8 = (k >= 3 && k <= 6) ? 3 : 0;
+                    min8 = k == 3 ? 1500 : k == 6 ? 0 : 450;
+                }
                 section8 = section_test && k != 7 ? k : 0;
                 inside8 = partial8 = out8 = edge8 = 0;
                 history = snap;
@@ -1247,12 +1266,14 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                     diff += !!((out[i] ^ rgb[i]) & 0xffffffu);
                 fprintf(stderr, "eight pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u pixels=%u miss=%u\n",
                         pose, r,
-                        ext_test       ? ranges[k]
+                        pose_test      ? skin_modes[k]
+                        : ext_test     ? ranges[k]
                         : section_test ? cuts[k]
                                        : labels[eight],
                         vk.pass_ms, cpu, stats.draws, stats.triangles, diff, stats.misses);
             }
-        bounds8 = section8 = eight = trace8 = 0;
+        min8 = 0;
+        skin8 = bounds8 = section8 = eight = trace8 = 0;
         history = snap;
         return;
     }

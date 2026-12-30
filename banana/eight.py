@@ -34,6 +34,8 @@ def summarize(log, poses):
              if "mode=s256 gpu=" in log else MODES)
     if "mode=cutnear gpu=" in log:
         names = "base trees cutnear near cutfar far combo repeat".split()
+    if "mode=posed gpu=" in log:
+        names = "base side posed large medium joint all repeat".split()
     data = samples(log, names)
     print("pose mode GPU savedGPU savedCPU removedCalls removedTris maxRGBpixels")
     for p in poses:

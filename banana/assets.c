@@ -3,7 +3,7 @@
 #include "assets.h"
 #include "asset/mesh_runs.h"
 #include "options.h"
-static int build_sections, build_bounds;
+static int build_sections, build_bounds, build_pose;
 static size_t section_bytes, section_peak;
 #include "ranges.h"
 #include "gfx/gfx_meshlod.h"
@@ -47,6 +47,8 @@ static void cancel(void *u, void *cookie) {
         section_bytes -= p->sections->bytes;
         free(p->sections);
     }
+    if (p->posed)
+        release_pose8(p->posed, ((const OskMeshHeader *)p->data)->submesh_count);
     free(p->bounds);
     free(p->materials);
     free(p->cells);
@@ -130,6 +132,37 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
             return 0;
         memcpy(p->cells, cells, bytes);
     }
+    if (build_pose && m->vertex_format == OSK_VF_SKINNED && fits(p, m->reserved[0], 1, sizeof(OskSkinHeader))) {
+        const OskSkinHeader *sk = (const void *)(p->data + m->reserved[0]);
+        if (sk->magic == OSK_SKIN_MAGIC && fits(p, sk->palette_offset, m->submesh_count, sizeof(OskSkinSubmesh))) {
+            const OskSkinSubmesh *ss = (const void *)(p->data + sk->palette_offset);
+            p->posed = calloc(m->submesh_count, sizeof *p->posed);
+            if (p->posed)
+                for (u32 i = 0; i < m->submesh_count; i++) {
+                    Posed8 *a = p->posed + i;
+                    a->n = ss[i].palette_count;
+                    if (!a->n || a->n > OSK_SKIN_MAX_PALETTE)
+                        continue;
+                    a->bone = malloc(a->n * sizeof *a->bone);
+                    if (!a->bone)
+                        continue;
+                    for (u32 j = 0; j < a->n; j++)
+                        for (int k = 0; k < 3; k++) {
+                            a->bone[j].lo[k] = FLT_MAX;
+                            a->bone[j].hi[k] = -FLT_MAX;
+                        }
+                    int ok = include_pose8(a, m, s + i, s[i].index_first, s[i].index_count, p->bytes);
+                    for (u32 lv = 1; ok && lv < levels; lv++) {
+                        OskMeshLodRange r = osk_meshlod_ranges(lt)[(lv - 1) * m->submesh_count + i];
+                        ok = include_pose8(a, m, s + i, r.index_first, r.index_count, p->bytes);
+                    }
+                    if (!ok) {
+                        free(a->bone);
+                        a->bone = NULL;
+                    }
+                }
+        }
+    }
     if (build_bounds && (m->vertex_format == OSK_VF_STATIC || m->vertex_format == OSK_VF_STATIC_NM)) {
         p->bounds = calloc(m->submesh_count, sizeof *p->bounds);
         if (p->bounds)
@@ -184,6 +217,7 @@ static u32 texture(void *u, void *cookie, u32 first) {
     return publish(p, &assets.textures);
 }
 const OskGpuApi *assets_open(void (*release)(Payload *)) {
+    build_pose = option_on("OSK_POSED");
     build_bounds = option_on("OSK_EXTENTS");
     build_sections = option_on("OSK_SECTIONS");
     release_gpu = release;

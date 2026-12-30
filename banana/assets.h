@@ -1,6 +1,6 @@
 #pragma once
 #include "common/draw.h"
-#include "extent.h"
+#include "posed.h"
 #include <osk/world.h>
 #include <osk/skin.h>
 
@@ -9,6 +9,7 @@ typedef struct Payload {
     OskMaterialTextures *materials;
     OskMeshCellRange *cells;
     OskGpuTexture (*layers)[5];
+    Posed8 *posed;
     Extent8 *bounds;
     struct OskMeshRuns *sections;
     void *resident;
