@@ -141,8 +141,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
-    int matrix = (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6")) && option_on("OSK_TEST");
-    const u32 poses[] = {64, 159, option_on("OSK_SEVEN") ? 168 : 231, 231};
+    int matrix =
+        (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) && option_on("OSK_TEST");
+    const u32 poses[] = {64, 159, (option_on("OSK_SEVEN") || option_on("OSK_TRIAL7")) ? 168 : 231, 231};
     unsigned pose = 0;
     int serial = option_on("OSK_SERIAL") || verify || matrix;
     fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",

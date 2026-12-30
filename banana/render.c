@@ -1,4 +1,7 @@
 #include "render.h"
+#include "cloud.h"
+#include "query.h"
+#include "asset/resource.h"
 #include "terrain.h"
 #include <arm_neon.h>
 #include "options.h"
@@ -22,6 +25,7 @@ typedef struct Geometry {
 typedef struct Resident {
     struct Resident *next;
     int texture, compressed, sampled;
+    u32 tail_alpha;
     union {
         Geometry mesh;
         Image image;
@@ -31,8 +35,10 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
-static int audit, seven, omit, inspect;
-static u32 bins[6][3], hints;
+static int audit, seven, omit, inspect, box, solid_hint, queries;
+static u32 rejected_cloud, accepted_hint, seen_hint, compressed_hint, last_alpha;
+
+static u32 bins[6][3], hints, emitted_cloud;
 
 static int shader_mask, actor_fix, reorder, reuse, short_skin;
 static float distant_px = 18;
@@ -116,6 +122,8 @@ void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
     shader_mask = option_on("OSK_MASK_SHADER");
+    box = stage >= 7 && !option_on("OSK_NO_BOX");
+    solid_hint = option_on("OSK_SOLID_HINT");
     actor_fix = stage >= 6 && !option_on("OSK_KEEP_RANGES");
     reorder = option_on("OSK_SORT_RIGID");
     reuse = option_on("OSK_REUSE_BONES");
@@ -224,6 +232,14 @@ static VkImageView tex(u32 h) {
             }
             im->texture = 1;
             im->compressed = compressed;
+            if (inspect && dim(w, levels - 1) == 1 && dim(height, levels - 1) == 1) {
+                if (compressed) {
+                    const u8 *block = vk.staging.map + vk.written - 16;
+                    if ((block[0] == 0xfc) && (block[1] & 3) == 1)
+                        im->tail_alpha = block[15];
+                } else
+                    im->tail_alpha = vk.staging.map[end - 1];
+            }
             p->resident = im;
             stats.textures++;
             return im->image.view;
@@ -525,6 +541,11 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (mat->flags & (OSK_MAT_REFRACTION | OSK_MAT_SKY) || mat->shader_class == OSK_SHADER_SKY ||
             (!(mat->flags & OSK_MAT_EFFECT) && mat->diffuse_key && mat->diffuse_key == mat->normal_key))
             return 0;
+        if (box && narrow && !synth && !it->lod && !it->bones && w_cloud_matrix(it->world) &&
+            cloud_outside(frustum.p, pc.model, m->bounds_min, m->bounds_max)) {
+            rejected_cloud++;
+            return 1;
+        }
         int lighting = classify(v, it, m, sub, mat, synth);
         if (lighting == OFFSCREEN) {
             stats.culled++;
@@ -628,6 +649,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (inspect && (w_cloud_matrix(it->world) || (mat->flags & OSK_MAT_AT_SOLID))) {
             Payload *d = payload(bind->diffuse), *e = bind->env ? payload(bind->env) : NULL;
             Resident *dr = d ? d->resident : NULL, *er = e ? e->resident : NULL;
+            if (er && w_cloud_matrix(it->world))
+                last_alpha = er->tail_alpha;
             if (dr && !dr->sampled) {
                 dr->sampled = 1;
                 const OskTextureHeader *a = (const void *)d->data, *b = er ? (const void *)e->data : a;
@@ -680,6 +703,21 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             else if (cut)
                 mode = SUN_ALPHA_TEST;
         }
+        if (solid_hint && cut && (mat->flags & OSK_MAT_AT_SOLID)) {
+            seen_hint++;
+            Payload *d = payload(bind->diffuse);
+            Resident *im = d ? d->resident : NULL;
+            if (im && im->compressed)
+                compressed_hint++;
+            else if (im && !it->lod && !it->dither_fade && !it->tint[3] && !synth && !blend && !it->bones &&
+                     !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_SHADER_ANIM | OSK_MAT_VERTEX_ALPHA |
+                                     OSK_MAT_TREE_ANIM | OSK_MAT_EFFECT_FALLOFF)) &&
+                     (mode == SUN_ALPHA_TEST || mode == LIT_ALPHA_TEST)) {
+                mode = mode == SUN_ALPHA_TEST ? SUN : LIT_PLAIN;
+                pc.scale[3] = -1.f;
+                accepted_hint++;
+            }
+        }
         if (blend) {
             int kind = 3;
             if ((!cut || !(mat->flags & OSK_MAT_WATER)) && pc.flags[2] != 64 && type != PARTICLE &&
@@ -720,7 +758,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 const OskDrawItem *next = items + order[*at + 1];
                 if (audit)
                     ga.rejected[0]++;
-                if ((seven && (source == 0) != w_cloud_matrix(next->world)) || next->mesh != it->mesh ||
+                if ((solid_hint && cut && (mat->flags & OSK_MAT_AT_SOLID)) ||
+                    (seven && (source == 0) != w_cloud_matrix(next->world)) || next->mesh != it->mesh ||
                     next->submesh != it->submesh || next->pass != it->pass || next->lod ||
                     (mode >= BLEND_PALETTE && memcmp(next->tint, it->tint, sizeof it->tint)) || !next->world ||
                     mirrored(it->world) != mirrored(next->world) || classify(v, next, m, sub, mat, synth) != lighting)
@@ -807,7 +846,13 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 }
             }
         }
+        CloudSlot *q = qs + vk.slot;
+        int ask = queries && q->pool && q->count < CLOUD_MAX && w_cloud_matrix(it->world);
+        if (ask)
+            vkCmdBeginQuery(vk.cmd[1], q->pool, q->count, 0);
         vkCmdDrawIndexed(vk.cmd[1], runs[i].index_count, instances, runs[i].index_first, 0, 0);
+        if (ask)
+            vkCmdEndQuery(vk.cmd[1], q->pool, q->count++);
         u32 category = m->magic == OSK_TERRAIN_MAGIC ? 0 : it->lod ? 1 : m->vertex_format == OSK_VF_SKINNED ? 2 : 3;
         stats.category[category] += instances * runs[i].index_count / 3;
         stats.draws++;
@@ -819,6 +864,9 @@ void render_start(void) {
     stats = (RenderStats){0};
     bone_tail = fx_tail = 0;
     vk_begin();
+    if (queries)
+        query_begin_frame();
+    rejected_cloud = accepted_hint = seen_hint = compressed_hint = last_alpha = 0;
     recording = 1;
     pipes_begin();
     if (!white.image) {
@@ -846,6 +894,8 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
             continue;
         if (probe_hidden && probe_hidden[j])
             continue;
+        if (audit && seven && w_cloud_matrix(list->items[j].world))
+            emitted_cloud++;
         order[0][n] = j;
         u64 key = list->items[j].sort_key;
         /* Coarse front-to-back depth bins for cutouts. Preserve shader,
@@ -925,6 +975,7 @@ void render_close(void) {
         vk_drop_buffer(bones + i);
     }
     cache_close();
+    query_close();
     vk_close();
 }
 
@@ -1002,6 +1053,49 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
 /* Repeat the same immutable draw list without presenting diagnostic frames.
  * Rotate order to distribute thermal and scheduling drift across variants. */
 void render_matrix(const OskAppFrame *f, u32 pose) {
+    if (option_on("OSK_TRIAL7")) {
+        static const char *labels[] = {"base", "box", "hint", "query", "both", "repeat"};
+        static OskMeshLodCache prior;
+        static u32 rgb[WIDTH * HEIGHT];
+        prior = history;
+        const OskResStats *rs = osk_res_stats();
+        fprintf(stderr, "audit7 pose=%u matches=%u materials=%u stale=%u dir=%.4f,%.4f,%.4f pressure=%.3f\n", pose,
+                rs->at_solid_meshes, rs->at_solid_materials, rs->at_solid_stale, f->view.view[8], f->view.view[9],
+                f->view.view[10], pressure);
+        for (int r = -2; r < 12; r++)
+            for (int j = 0; j < 6; j++) {
+                int k = (j * 5 + r + 6) % 6;
+                box = k == 1 || k == 3 || k == 4;
+                solid_hint = k == 2 || k == 4;
+                queries = k == 3;
+                history = prior;
+                double t = clock_ms();
+                render_start();
+                render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+                double cpu = clock_ms() - t;
+                render_submit();
+                const u32 *out = render_wait();
+                if (!out || !(vk.pass_ms > 0))
+                    exit(4);
+                if (r < 0) {
+                    if (k == 0)
+                        memcpy(rgb, out, sizeof rgb);
+                    continue;
+                }
+                u32 diff = 0;
+                for (u32 i = 0; i < WIDTH * HEIGHT; i++)
+                    diff += !!((rgb[i] ^ out[i]) & 0xffffffu);
+                fprintf(stderr,
+                        "test7 pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u miss=%u pixels=%u "
+                        "rejected=%u hints=%u compressed=%u used=%u tail=%u answered=%u hidden=%u\n",
+                        pose, r, labels[k], vk.pass_ms, cpu, stats.draws, stats.triangles, stats.misses, diff,
+                        rejected_cloud, seen_hint, compressed_hint, accepted_hint, last_alpha, queries ? answered : 0,
+                        queries ? hidden : 0);
+            }
+        history = prior;
+        box = solid_hint = queries = 0;
+        return;
+    }
     if (option_on("OSK_TRIAL6")) {
         geometry_trials(f, pose);
         return;
@@ -1024,7 +1118,7 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
             audit = !omit && matrix_mode == BASELINE && round == 0;
             if (audit) {
                 memset(bins, 0, sizeof bins);
-                hints = 0;
+                hints = emitted_cloud = 0;
             }
             double begin = clock_ms();
             if (audit)
@@ -1054,8 +1148,7 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                 if (seven)
                     for (int b = 0; b < 5; b++)
                         fprintf(stderr, "source pose=%u kind=%s calls=%u instances=%u indices=%u hints=%u clouds=%u\n",
-                                pose, classes[b + 1], bins[b][0], bins[b][1], bins[b][2], hints,
-                                osk_world_stats()->draws_cloud);
+                                pose, classes[b + 1], bins[b][0], bins[b][1], bins[b][2], hints, emitted_cloud);
                 audit = 0;
             }
             if (seven && round >= 0)
@@ -1084,7 +1177,9 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         /* check5 isolates the blend shaders. Keep earlier culling, ordering
          * and LOD decisions identical in both passes. */
         history = prior;
-        if (saved_stage == 6)
+        if (saved_stage == 7)
+            box = i;
+        else if (saved_stage == 6)
             reuse = i;
         else if (saved_stage == 5)
             stage = 4 + i;
