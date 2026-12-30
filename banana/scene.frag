@@ -22,6 +22,9 @@ void main(){
     if(experiment==1u){result=vec4(0.5,0.5,0.5,1);return;}
     vec4 sample0=fetchColor(img[0],uv);
 #if defined(FAST_EFFECT)
+#ifdef SIMPLE_CUT
+    if (experiment!=2u && sample0.a*light.a < pc.scale.w) discard;
+#endif
     vec3 c=sample0.rgb*light.rgb*pc.extra.rgb*pc.extra.a;
     result=vec4(mix(c,f.fog.rgb,fogMix),sample0.a*light.a);
 #elif defined(FAST_WATER)

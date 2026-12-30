@@ -14,6 +14,7 @@
 #include "fs_scene.h"
 #include "fs_water.h"
 #include "fs_effect.h"
+#include "fs_effect_cut.h"
 #include "fs_land.h"
 #include "fs_sky.h"
 #include "fs_ui.h"
@@ -234,12 +235,15 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                 pipes[0][c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
                 pipes[0][c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
                 if (!c && optimization_stage() >= 5) {
-                    VkShaderModule fx = MODULE(fs_effect), water = MODULE(fs_water);
+                    VkShaderModule fc = MODULE(fs_effect_cut), fx = MODULE(fs_effect), water = MODULE(fs_water);
                     for (int a = 0; a < 2; a++) {
+                        pipes[0][0][i][BLEND_CUT + a] = create(0, i, BLEND_CUT + a, vs[i], cut);
+                        pipes[0][0][i][BLEND_FX_CUT + a] = create(0, i, BLEND_FX_CUT + a, vs[i], fc);
                         pipes[0][0][i][BLEND_PLAIN + a] = create(0, i, BLEND_PLAIN + a, vs[i], solid);
                         pipes[0][0][i][BLEND_EFFECT + a] = create(0, i, BLEND_EFFECT + a, vs[i], fx);
                         pipes[0][0][i][BLEND_WATER + a] = create(0, i, BLEND_WATER + a, vs[i], water);
                     }
+                    vkDestroyShaderModule(vk.device, fc, NULL);
                     vkDestroyShaderModule(vk.device, fx, NULL);
                     vkDestroyShaderModule(vk.device, water, NULL);
                 }

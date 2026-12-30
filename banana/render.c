@@ -57,6 +57,8 @@ float render_budget(double work_ms) {
         avg_prediction = 0;
         fprintf(stderr, "cost predicted=%.2f offset=%.2f blocks=%u subsets=%u ordered=%u\n", predicted, correction,
                 stats.blocks, stats.subsets, stats.ordered);
+        fprintf(stderr, "mixed cut=%u synth=%u glow=%u lod=%u palette=%u merged=%u\n", stats.mixed_cut,
+                stats.mixed_synth, stats.mixed_glow, stats.mixed_lod, stats.mixed_palette, stats.mixed_batch);
         fprintf(stderr, "blends plain=%u effect=%u water=%u other=%u\n", stats.blends[0], stats.blends[1],
                 stats.blends[2], stats.blends[3]);
         return pressure;
@@ -555,21 +557,27 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         }
         if (blend) {
             int kind = 3;
-            if (!cut && !synth && pc.flags[2] != 64 && type != PARTICLE &&
+            if ((!cut || !(mat->flags & OSK_MAT_WATER)) && pc.flags[2] != 64 && type != PARTICLE &&
                 !(mat->flags & (OSK_MAT_PALETTE_ALPHA | OSK_MAT_PALETTE_COLOR | OSK_MAT_GLOW))) {
                 kind = mat->flags & OSK_MAT_WATER ? 2 : mat->flags & OSK_MAT_EFFECT ? 1 : 0;
                 if (stage >= 5 && !reference)
-                    mode = BLEND_PLAIN + 2 * kind + (mode == ADD);
+                    mode = (cut ? BLEND_CUT : BLEND_PLAIN) + 2 * kind + (mode == ADD);
             }
             stats.blends[kind]++;
+            stats.mixed_cut += cut != 0;
+            stats.mixed_synth += synth != 0;
+            stats.mixed_glow += !!(mat->flags & OSK_MAT_GLOW);
+            stats.mixed_lod += it->lod != 0;
+            stats.mixed_palette += !!(mat->flags & (OSK_MAT_PALETTE_ALPHA | OSK_MAT_PALETTE_COLOR));
         }
         int back = stage && !reference && type != OSK_VF_SKINNED && !synth && !blend && !cut && !it->lod &&
                    !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_EFFECT | OSK_MAT_WATER)) && !mirrored(it->world);
-        /* Only consecutive, opaque, identical ranges can share a draw. Matrices
+        /* Consecutive identical ranges can share a draw. Keep instance
+         * order for plain blended meshes in the sorted translucent pass. Matrices
          * live in this frame's palette buffer. Skinned, masked LOD and effects
          * retain their respective draw order and parameters. */
-        if (stage >= 2 && !reference && at && !synth && !blend && !it->lod && it->world &&
-            (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM) &&
+        if (stage >= 2 && !reference && at && !synth && (!blend || (stage >= 5 && mode >= BLEND_PLAIN)) && !it->lod &&
+            it->world && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM) &&
             !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_GLOW | OSK_MAT_WATER)) && mat->shader_class != OSK_SHADER_SKIN &&
             mat->shader_class != OSK_SHADER_HAIR && !v->world_map && !v->local_map) {
             Buffer *buf = &bones[vk.slot];
@@ -600,6 +608,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 bone_tail += 48;
                 instances++;
                 stats.batched++;
+                if (blend)
+                    stats.mixed_batch++;
                 (*at)++;
             }
         }
