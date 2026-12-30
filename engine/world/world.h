@@ -594,6 +594,9 @@ const void *w_sunverts_cell(s32 gx, s32 gy); /* opaque ready SvCell* for (gx,gy)
 u32 w_sunverts_find_in(const void *cell, u32 form, u64 mesh);
 u32 w_sunverts_find(s32 gx, s32 gy, u32 form, u64 mesh); /* OskDrawItem.sun_verts of a reference, 0 = none */
 
+/* Borrowed for the current frame, invalidated by world close. */
+u32 osk_world_chart(u32 world, const OskWorldCellEntry **cells);
+
 #ifdef __cplusplus
 }
 #endif

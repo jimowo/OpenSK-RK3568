@@ -74,6 +74,8 @@ int osk_racemenu_take_dirty(OskRaceMenu *m);     /* 1 once after each look chang
 int osk_racemenu_take_ime_request(OskRaceMenu *m);
 void osk_racemenu_use_osk(OskRaceMenu *m);
 /* IME result: the name (Latin-1, trimmed; empty keeps the previous) -> DONE; NULL = cancelled -> back to editing. */
+const char *osk_racemenu_draft(const OskRaceMenu *m);
+int osk_racemenu_replace(OskRaceMenu *m, const char *draft);
 int osk_racemenu_name_result(OskRaceMenu *m, const char *name);
 
 /* Query current RaceSexCamera zoom/orbit state (driven by right stick, Triangle toggle, and active category). */

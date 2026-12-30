@@ -5868,3 +5868,9 @@ u32 osk_world_build_shadow_casters_ex(const OskFrameView *v, f32 radius, OskDraw
 u32 osk_world_build_shadow_casters(const OskFrameView *v, f32 radius, OskDrawList *out) {
     return osk_world_build_shadow_casters_ex(v, radius, out, OSK_WORLD_SH_MOVERS | OSK_WORLD_SH_STATIC);
 }
+
+u32 osk_world_chart(u32 world, const OskWorldCellEntry **cells) {
+    if (!W.index_mem || !W.hdr || W.hdr->world_form_id != world || !W.cells_idx) return 0;
+    *cells = W.cells_idx;
+    return W.hdr->cell_count;
+}

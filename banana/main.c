@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
                 error = 1;
                 break;
             }
-            if (frames % 12 == 1) {
+            if (frames % 12 == 1 || pad_dirty()) {
                 double panel = now();
                 pad_panel(f, fps, osk_ui_active());
                 present += now() - panel;

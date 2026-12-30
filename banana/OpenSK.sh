@@ -128,6 +128,8 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         reference) export OSK_STAGE=0 OSK_REFERENCE=1 ;;
         verify) export OSK_STAGE=0 OSK_SERIAL=1 OSK_VERIFY=1 ;;
         preview) export OSK_SECONDS=90 OSK_CAPTURE=1 ;;
+        companion) export OSK_COMPANION=1 OSK_SECONDS=180 ;;
+        chart) export OSK_COMPANION=1 OSK_MODE=title OSK_SECONDS=180 ;;
         test) export OSK_MODE=title ;;
         *) fail 'unknown benchmark mode' ;;
     esac

@@ -265,6 +265,17 @@ void osk_racemenu_use_osk(OskRaceMenu *m) {
     m->cache_valid = 0;
 }
 
+const char *osk_racemenu_draft(const OskRaceMenu *m) {
+    return m && m->state == OSK_RM_NAME ? m->name : NULL;
+}
+
+int osk_racemenu_replace(OskRaceMenu *m, const char *draft) {
+    if (!osk_racemenu_draft(m) || !draft || strlen(draft) > NAME_MAX_CHARS) return 0;
+    memmove(m->name, draft, strlen(draft) + 1);
+    m->cache_valid = 0;
+    return 1;
+}
+
 int osk_racemenu_name_result(OskRaceMenu *m, const char *name) {
     if (m->state != OSK_RM_NAME) return -1;
     m->cache_valid = 0;

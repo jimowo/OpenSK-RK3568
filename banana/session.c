@@ -98,6 +98,9 @@ static void draw_ui_text(void *user, int x, int y, u32 rgba, const char *s) {
 }
 static int s_rm_img[2];
 static OskRaceMenu *s_rm;
+OskRaceMenu *session_character(void) {
+    return s_rm;
+}
 static OskHudList s_rm_list;
 static struct {
     int open, changed;
@@ -215,6 +218,10 @@ static int rm_frame(const OskInput *in, f32 dt) {
     if (osk_racemenu_state(s_rm) == OSK_RM_DONE) {
         osk_app_set_player_look((const struct OskCgLook *)osk_racemenu_look(s_rm));
         RM.changed = 0;
+        if (option_on("OSK_COMPANION"))
+            fprintf(stderr, "companion name applied=%d bytes=%zu\n",
+                    osk_app_player_look() && !strcmp(osk_app_player_look()->name, osk_racemenu_look(s_rm)->name),
+                    strlen(osk_racemenu_look(s_rm)->name));
         osk_cg_prefetch_end();
         osk_racemenu_close(s_rm);
         osk_app_race_menu_camera(0);
@@ -744,6 +751,8 @@ int session_open(const char *root, const char *mode) {
     if (mode && !strcmp(mode, "intro")) {
         osk_app_new_game(1);
         S.played = 1;
+        if (option_on("OSK_TEST") && option_on("OSK_COMPANION"))
+            osk_app_request_race_menu(1);
     } else if (!mode || strcmp(mode, "river")) {
         osk_ui_open(OSK_UI_TITLE);
         osk_app_pause(1);
