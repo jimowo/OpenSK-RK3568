@@ -414,7 +414,8 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
             Payload *a = payload(it->mesh);
             if (a && a->bounds) {
                 const Extent8 *b = a->bounds + it->submesh;
-                if (osk_occ_neon_test_obb_pad(it->world, b->lo, b->hi, 1.f))
+                /* Keep clipped rectangles and expand by two depth-buffer pixels. */
+                if (osk_occ_neon_test_obb_pad(it->world, b->lo, b->hi, 2.f) == 1)
                     return OFFSCREEN;
             }
         }
