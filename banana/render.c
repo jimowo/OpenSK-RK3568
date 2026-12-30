@@ -38,6 +38,8 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
+static int bounds8, skin8;
+static u32 min8;
 static int depth7, rigid7;
 static int audit, seven, omit, inspect, box, solid_hint, queries;
 static u32 rejected_cloud, accepted_hint, seen_hint, compressed_hint, last_alpha;
@@ -125,6 +127,7 @@ void render_open(void) {
     seven = option_on("OSK_SEVEN");
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
+    bounds8 = stage >= 8 && !option_on("OSK_NO_EXTENT8") ? 3 : 0;
     shader_mask = option_on("OSK_MASK_SHADER");
     depth7 = cloud_depth_enabled();
     rigid7 = stage >= 7 && option_on("OSK_RIGID7");
@@ -393,8 +396,6 @@ enum { FULL_SHADER = 15, NO_LAMPS = 0, OFFSCREEN = -1 };
 static int light_set(int mask) {
     return stage >= 4 ? mask & 15 : mask ? FULL_SHADER : NO_LAMPS;
 }
-static int bounds8, skin8;
-static u32 min8;
 static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshHeader *m, const OskSubmesh *sub,
                     const OskMaterial *mat, u32 synth) {
     if (reference || synth || mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER))
@@ -404,7 +405,7 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
     }
     if (bounds8 && sub->index_count >= min8 && narrow && !v->interior && !v->local_map && !v->world_map &&
         osk_world_occ_neon_active() && it->pass <= OSK_PASS_ALPHA_TEST && !(mat->flags & OSK_MAT_ALPHA_BLEND) &&
-        !(sub->flags & OSK_SUBMESH_ANIMATED)) {
+        !(sub->flags & (OSK_SUBMESH_ANIMATED | OSK_SUBMESH_BILLBOARD))) {
         int cut = (mat->flags & OSK_MAT_ALPHA_TEST) || it->pass == OSK_PASS_ALPHA_TEST;
         int selected = it->lod ? (bounds8 == 4 && cut) || bounds8 == 5
                                : (bounds8 == 1 && mat->shader_class == OSK_SHADER_FOLIAGE) || (bounds8 == 2 && cut) ||
@@ -1400,6 +1401,7 @@ void render_verify(const OskAppFrame *f, u32 frame) {
     int saved = reference, saved_stage = stage, saved_reuse = reuse;
     static OskMeshLodCache prior;
     prior = history;
+    int was_bounds = bounds8, was_skin = skin8;
     int was_depth = depth7, was_rigid = rigid7;
     int was_feedback = feedback, was_queries = queries;
     checking = 1;
@@ -1408,7 +1410,10 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         /* check5 isolates the blend shaders. Keep earlier culling, ordering
          * and LOD decisions identical in both passes. */
         history = prior;
-        if (saved_stage == 7) {
+        if (saved_stage == 8) {
+            bounds8 = i ? was_bounds : 0;
+            skin8 = i ? was_skin : 0;
+        } else if (saved_stage == 7) {
             box = i;
             depth7 = i && was_depth;
             rigid7 = i && was_rigid;
@@ -1432,6 +1437,8 @@ void render_verify(const OskAppFrame *f, u32 frame) {
     }
     if (saved_stage == 5)
         fprintf(stderr, "palette fast=%u merged=%u\n", stats.fast_palette, stats.mixed_batch);
+    bounds8 = was_bounds;
+    skin8 = was_skin;
     stage = saved_stage;
     reuse = saved_reuse;
     checking = 0;

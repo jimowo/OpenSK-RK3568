@@ -107,6 +107,7 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         seen7) export OSK_STAGE=7 OSK_FLIPS=1 OSK_FEEDBACK=1 ;;
         rest7) export OSK_STAGE=7 OSK_FLIPS=1 OSK_FEEDBACK=1 OSK_REST7=1 ;;
         guard7) export OSK_STAGE=7 OSK_SERIAL=1 OSK_VERIFY=1 OSK_FEEDBACK=1 ;;
+        pace8) export OSK_STAGE=8 OSK_FLIPS=1 ;;
         pace7) export OSK_STAGE=7 OSK_FLIPS=1 ;;
         inspect7) export OSK_STAGE=6 OSK_INSPECT=1 OSK_FLIPS=1 OSK_SECONDS=30 ;;
         pace6) export OSK_STAGE=6 OSK_FLIPS=1 ;;
@@ -118,8 +119,8 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         matrix6) export OSK_STAGE=5 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         matrix) export OSK_STAGE=4 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;
-        stage[01234567]) export OSK_STAGE=${mode#stage} ;;
-        check[1234567]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        stage[012345678]) export OSK_STAGE=${mode#stage} ;;
+        check[12345678]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
         rgba) export OSK_STAGE=3 OSK_NO_ASTC=1 ;;
         far) export OSK_STAGE=3 OSK_FULL_DISTANCE=1 ;;
         serial) export OSK_STAGE=0 OSK_SERIAL=1 ;;

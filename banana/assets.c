@@ -218,7 +218,7 @@ static u32 texture(void *u, void *cookie, u32 first) {
 }
 const OskGpuApi *assets_open(void (*release)(Payload *)) {
     build_pose = option_on("OSK_POSED");
-    build_bounds = option_on("OSK_EXTENTS");
+    build_bounds = option_on("OSK_EXTENTS") || (optimization_stage() >= 8 && !option_on("OSK_NO_EXTENT8"));
     build_sections = option_on("OSK_SECTIONS");
     release_gpu = release;
     static const OskGpuApi api = {.mesh_alloc = allocate,

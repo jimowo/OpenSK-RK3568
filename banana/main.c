@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
-    u32 verify_interval = optimization_stage() == 7 ? 23 : 120;
+    u32 verify_interval = optimization_stage() >= 7 ? 23 : 120;
     int matrix =
         (option_on("OSK_TRIAL8") || option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) &&
         option_on("OSK_TEST");
