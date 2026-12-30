@@ -14,6 +14,10 @@
 #include "fs_scene.h"
 #include "fs_water.h"
 #include "fs_effect.h"
+#include "vs_palette.h"
+#include "fs_palette.h"
+#include "fs_palette_both.h"
+#include "fs_palette_alpha.h"
 #include "fs_effect_cut.h"
 #include "fs_land.h"
 #include "fs_sky.h"
@@ -242,6 +246,18 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                         pipes[0][0][i][BLEND_PLAIN + a] = create(0, i, BLEND_PLAIN + a, vs[i], solid);
                         pipes[0][0][i][BLEND_EFFECT + a] = create(0, i, BLEND_EFFECT + a, vs[i], fx);
                         pipes[0][0][i][BLEND_WATER + a] = create(0, i, BLEND_WATER + a, vs[i], water);
+                    }
+                    if (i != OSK_VF_SKINNED) {
+                        VkShaderModule pv = MODULE(vs_palette),
+                                       pf[] = {MODULE(fs_palette), MODULE(fs_palette_alpha), MODULE(fs_palette_both)};
+                        for (int k = 0; k < 3; k++) {
+                            for (int a = 0; a < 2; a++) {
+                                int mode = BLEND_PALETTE + 2 * k + a;
+                                pipes[0][0][i][mode] = create(0, i, mode, pv, pf[k]);
+                            }
+                            vkDestroyShaderModule(vk.device, pf[k], NULL);
+                        }
+                        vkDestroyShaderModule(vk.device, pv, NULL);
                     }
                     vkDestroyShaderModule(vk.device, fc, NULL);
                     vkDestroyShaderModule(vk.device, fx, NULL);

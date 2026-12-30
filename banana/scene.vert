@@ -24,7 +24,7 @@ layout(location=1) out mediump vec4 light;
 layout(location=2) out mediump vec4 layers;
 #endif
 layout(location=3) out mediump float fogMix;
-#if !defined(BLOCK) && !defined(LAND)
+#if !defined(BLOCK) && !defined(LAND) && !defined(PALETTE)
 layout(location=4) out vec3 world;
 #endif
 vec3 affine(vec4 a, vec4 b, vec4 c, vec4 v) {
@@ -103,15 +103,17 @@ void main() {
 #endif
     vec4 v=vec4(wp,1);
     gl_Position=vec4(dot(f.vp[0],v),-dot(f.vp[1],v),dot(f.vp[2],v),dot(f.vp[3],v));
-#if !defined(BLOCK) && !defined(LAND)
+#if !defined(BLOCK) && !defined(LAND) && !defined(PALETTE)
     world=wp;
 #endif
-#ifdef BLOCK
+#ifdef PALETTE
+    vec3 lighting=vec3(1);
+#elif defined(BLOCK)
     vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,pc.extra.xyz));
 #else
     vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,f.sunDir.xyz))*sun;
 #endif
-#ifndef SUN_ONLY
+#if !defined(SUN_ONLY) && !defined(PALETTE)
     for(int i=0;i<4;i++){
         if(float(i)>=f.sunDir.w) break;
         if ((flags & (1u << (27+i))) != 0u) continue;

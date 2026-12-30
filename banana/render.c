@@ -57,8 +57,9 @@ float render_budget(double work_ms) {
         avg_prediction = 0;
         fprintf(stderr, "cost predicted=%.2f offset=%.2f blocks=%u subsets=%u ordered=%u\n", predicted, correction,
                 stats.blocks, stats.subsets, stats.ordered);
-        fprintf(stderr, "mixed cut=%u synth=%u glow=%u lod=%u palette=%u merged=%u\n", stats.mixed_cut,
-                stats.mixed_synth, stats.mixed_glow, stats.mixed_lod, stats.mixed_palette, stats.mixed_batch);
+        fprintf(stderr, "mixed cut=%u synth=%u glow=%u lod=%u palette=%u merged=%u fast=%u\n", stats.mixed_cut,
+                stats.mixed_synth, stats.mixed_glow, stats.mixed_lod, stats.mixed_palette, stats.mixed_batch,
+                stats.fast_palette);
         fprintf(stderr, "blends plain=%u effect=%u water=%u other=%u\n", stats.blends[0], stats.blends[1],
                 stats.blends[2], stats.blends[3]);
         return pressure;
@@ -563,6 +564,15 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 if (stage >= 5 && !reference)
                     mode = (cut ? BLEND_CUT : BLEND_PLAIN) + 2 * kind + (mode == ADD);
             }
+            /* Unlit static effects use greyscale palette lookups. Keep the
+             * original blend factors and alpha falloff in all three variants. */
+            u32 pal = (mat->flags >> 21) & 3;
+            if (stage >= 5 && !reference && pal && !cut && !synth && pc.flags[2] != 64 &&
+                (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM) && (mat->flags & OSK_MAT_EFFECT) &&
+                !(mat->flags & OSK_MAT_WATER)) {
+                mode = BLEND_PALETTE + 2 * (pal - 1) + (mode == ADD);
+                stats.fast_palette++;
+            }
             stats.blends[kind]++;
             stats.mixed_cut += cut != 0;
             stats.mixed_synth += synth != 0;
@@ -578,14 +588,15 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
          * retain their respective draw order and parameters. */
         if (stage >= 2 && !reference && at && !synth && (!blend || (stage >= 5 && mode >= BLEND_PLAIN)) && !it->lod &&
             it->world && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM) &&
-            !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_GLOW | OSK_MAT_WATER)) && mat->shader_class != OSK_SHADER_SKIN &&
-            mat->shader_class != OSK_SHADER_HAIR && !v->world_map && !v->local_map) {
+            (mode >= BLEND_PALETTE || !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_GLOW | OSK_MAT_WATER))) &&
+            mat->shader_class != OSK_SHADER_SKIN && mat->shader_class != OSK_SHADER_HAIR && !v->world_map &&
+            !v->local_map) {
             Buffer *buf = &bones[vk.slot];
             while (*at + 1 < n && bone_tail + 96 <= buf->size) {
                 const OskDrawItem *next = items + order[*at + 1];
                 if (next->mesh != it->mesh || next->submesh != it->submesh || next->pass != it->pass || next->lod ||
-                    !next->world || mirrored(it->world) != mirrored(next->world) ||
-                    classify(v, next, m, sub, mat, synth) != lighting)
+                    (mode >= BLEND_PALETTE && memcmp(next->tint, it->tint, sizeof it->tint)) || !next->world ||
+                    mirrored(it->world) != mirrored(next->world) || classify(v, next, m, sub, mat, synth) != lighting)
                     break;
                 u32 off = base + m->index_offset, num = sub->index_count;
                 RenderStats prev = stats;
@@ -803,6 +814,8 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         if (!i)
             original_draws = stats.draws;
     }
+    if (saved_stage == 5)
+        fprintf(stderr, "palette fast=%u merged=%u\n", stats.fast_palette, stats.mixed_batch);
     stage = saved_stage;
     history = prior;
     reference = saved;

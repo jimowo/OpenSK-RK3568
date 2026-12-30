@@ -23,6 +23,6 @@ void overlay_text(void *unused, int x, int y, u32 color, const char *text);
 typedef struct RenderStats {
     u32 draws, triangles, skinned, particles, land, textures, skipped, quads, misses, culled, sun_only, lod, actor_lod,
         back, saved, terrain_lod, batched, blocks, subsets, ordered;
-    u32 category[4], blends[4], mixed_cut, mixed_synth, mixed_glow, mixed_lod, mixed_palette, mixed_batch;
+    u32 category[4], blends[4], mixed_cut, mixed_synth, mixed_glow, mixed_lod, mixed_palette, mixed_batch, fast_palette;
 } RenderStats;
 extern RenderStats stats;

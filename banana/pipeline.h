@@ -22,7 +22,8 @@ enum {
     BLEND_WATER = 14,
     BLEND_CUT = 16,
     BLEND_FX_CUT = 18,
-    MODES = 20
+    BLEND_PALETTE = 20,
+    MODES = 26
 };
 typedef struct Scene {
     float vp[16];

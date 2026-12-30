@@ -10,7 +10,7 @@ layout(location=1) in mediump vec4 light;
 layout(location=2) in mediump vec4 layers;
 #endif
 layout(location=3) in mediump float fogMix;
-#if !defined(SUN_ONLY) && !defined(LAND)
+#if !defined(SUN_ONLY) && !defined(LAND) && !defined(PALETTE)
 layout(location=4) in vec3 world;
 #endif
 layout(location=0) out vec4 result;
@@ -21,7 +21,19 @@ vec4 fetchColor(sampler2D src,vec2 coord){
 void main(){
     if(experiment==1u){result=vec4(0.5,0.5,0.5,1);return;}
     vec4 sample0=fetchColor(img[0],uv);
-#if defined(FAST_EFFECT)
+#if defined(PALETTE)
+#ifdef ALPHA_ONLY
+    vec3 c=sample0.rgb*light.rgb*pc.extra.rgb*pc.extra.a;
+#else
+    vec3 c=fetchColor(img[1],clamp(vec2(sample0.g,light.r*pc.extra.r),.003,.997)).rgb*pc.extra.a;
+#endif
+#ifdef LOOKUP_ALPHA
+    float alpha=fetchColor(img[1],clamp(vec2(sample0.a,light.a),.003,.997)).a;
+#else
+    float alpha=sample0.a*light.a;
+#endif
+    result=vec4(mix(c,f.fog.rgb,fogMix),alpha);
+#elif defined(FAST_EFFECT)
 #ifdef SIMPLE_CUT
     if (experiment!=2u && sample0.a*light.a < pc.scale.w) discard;
 #endif
