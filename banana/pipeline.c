@@ -28,7 +28,8 @@ static VkDescriptorSetLayout layout[2];
 static VkDescriptorPool scene_pool, image_pool[FRAME_SLOTS];
 static VkDescriptorSet scene_set[FRAME_SLOTS], active_set;
 static VkPipelineLayout pipeline_layout;
-static VkPipeline pipes[2][TYPES][MODES], active_pipe;
+int matrix_mode;
+static VkPipeline pipes[SHADER_COUNT][2][TYPES][MODES], active_pipe;
 static VkSampler sampler[2];
 static VkShaderModule module(const uint32_t *code, size_t bytes) {
     VkShaderModuleCreateInfo ci = {
@@ -39,7 +40,7 @@ static VkShaderModule module(const uint32_t *code, size_t bytes) {
 }
 #define MODULE(name) module(name, sizeof name)
 
-static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShaderModule fs) {
+static VkPipeline compile_pipe(u32 variant, int cull, int type, int mode, VkShaderModule vs, VkShaderModule fs) {
     VkPipelineShaderStageCreateInfo stages[2] = {{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                   .stage = VK_SHADER_STAGE_VERTEX_BIT,
                                                   .module = vs,
@@ -48,6 +49,10 @@ static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShad
                                                   .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
                                                   .module = fs,
                                                   .pName = "main"}};
+    VkSpecializationMapEntry entry = {0, 0, sizeof variant};
+    VkSpecializationInfo spec = {1, &entry, sizeof variant, &variant};
+    if (variant)
+        stages[variant == NO_LIGHTS ? 0 : 1].pSpecializationInfo = &spec;
     VkVertexInputBindingDescription bindings[2] = {{0, osk_vertex_stride(type), VK_VERTEX_INPUT_RATE_VERTEX},
                                                    {1, 4, VK_VERTEX_INPUT_RATE_VERTEX}};
     VkVertexInputAttributeDescription a[6] = {
@@ -138,6 +143,16 @@ static VkDescriptorSet make_set(VkDescriptorPool pool, VkDescriptorSetLayout l) 
     VK_CALL(vkAllocateDescriptorSets(vk.device, &ai, &set));
     return set;
 }
+static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShaderModule fs) {
+    if (option_on("OSK_MATRIX") && type != SKY && type != UI) {
+        for (u32 i = 1; i < SHADER_COUNT; i++) {
+            if (i == NO_LIGHTS && type == PARTICLE)
+                continue;
+            pipes[i][cull][type][mode] = compile_pipe(i, cull, type, mode, vs, fs);
+        }
+    }
+    return compile_pipe(0, cull, type, mode, vs, fs);
+}
 void pipes_open(Buffer *scene, Buffer *bones) {
     for (int i = 0; i < 2; ++i) {
         VkSamplerAddressMode addr = i ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -204,21 +219,21 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                     continue;
                 if ((i == SKY || i == OSK_VF_TERRAIN) && j != SOLID)
                     continue;
-                pipes[c][i][j] = create(c, i, j, vs[i], fs[i]);
+                pipes[0][c][i][j] = create(c, i, j, vs[i], fs[i]);
             }
             if (i == OSK_VF_STATIC || i == OSK_VF_STATIC_NM || i == OSK_VF_SKINNED) {
                 VkShaderModule cheap = i == OSK_VF_SKINNED ? MODULE(vs_skin_sun) : MODULE(vs_sun);
                 VkShaderModule solid = MODULE(fs_sun);
-                pipes[c][i][SUN] = create(c, i, SUN, cheap, solid);
-                pipes[c][i][SUN_CUT] = create(c, i, SUN_CUT, cheap, fs[i]);
+                pipes[0][c][i][SUN] = create(c, i, SUN, cheap, solid);
+                pipes[0][c][i][SUN_CUT] = create(c, i, SUN_CUT, cheap, fs[i]);
                 VkShaderModule cut = MODULE(fs_cut);
-                pipes[c][i][LIT_PLAIN] = create(c, i, LIT_PLAIN, vs[i], solid);
-                pipes[c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
-                pipes[c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
+                pipes[0][c][i][LIT_PLAIN] = create(c, i, LIT_PLAIN, vs[i], solid);
+                pipes[0][c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
+                pipes[0][c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
                 if (i != OSK_VF_SKINNED) {
                     VkShaderModule block = MODULE(vs_block);
-                    pipes[c][i][BLOCK] = create(c, i, BLOCK, block, solid);
-                    pipes[c][i][BLOCK_CUT] = create(c, i, BLOCK_CUT, block, cut);
+                    pipes[0][c][i][BLOCK] = create(c, i, BLOCK, block, solid);
+                    pipes[0][c][i][BLOCK_CUT] = create(c, i, BLOCK_CUT, block, cut);
                     vkDestroyShaderModule(vk.device, block, NULL);
                 }
                 vkDestroyShaderModule(vk.device, cut, NULL);
@@ -261,7 +276,9 @@ void pipes_bind(int type, int mode) {
     pipes_geometry(type, mode, 0);
 }
 void pipes_geometry(int type, int mode, int c) {
-    VkPipeline next = pipes[c][type][mode];
+    VkPipeline next = pipes[matrix_mode < SHADER_COUNT ? matrix_mode : 0][c][type][mode];
+    if (!next)
+        next = pipes[0][c][type][mode];
     if (next != active_pipe) {
         vkCmdBindPipeline(vk.cmd[1], VK_PIPELINE_BIND_POINT_GRAPHICS, next);
         active_pipe = next;
@@ -310,7 +327,8 @@ void pipes_close(void) {
     for (int c = 0; c < 2; c++)
         for (int i = 0; i < TYPES; i++)
             for (int j = 0; j < MODES; j++)
-                vkDestroyPipeline(vk.device, pipes[c][i][j], NULL);
+                for (int k = 0; k < SHADER_COUNT; k++)
+                    vkDestroyPipeline(vk.device, pipes[k][c][i][j], NULL);
     for (int k = 0; k < FRAME_SLOTS; k++)
         vkDestroyDescriptorPool(vk.device, image_pool[k], NULL);
     vkDestroyDescriptorPool(vk.device, scene_pool, NULL);

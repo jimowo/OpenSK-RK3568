@@ -14,35 +14,40 @@ layout(location=3) in mediump float fogMix;
 layout(location=4) in vec3 world;
 #endif
 layout(location=0) out vec4 result;
+layout(constant_id=0) const uint experiment=0u;
+vec4 fetchColor(sampler2D src,vec2 coord){
+    return experiment==3u ? vec4(1) : texture(src,coord);
+}
 void main(){
-    vec4 sample0=texture(img[0],uv);
+    if(experiment==1u){result=vec4(0.5,0.5,0.5,1);return;}
+    vec4 sample0=fetchColor(img[0],uv);
 #ifdef LAND
     vec3 tex=sample0.rgb*max(0.,1.-dot(layers,vec4(1)))+
-        texture(img[1],uv).rgb*layers.x + texture(img[2],uv).rgb*layers.y+
-        texture(img[3],uv).rgb*layers.z + texture(img[4],uv).rgb*layers.w;
+        fetchColor(img[1],uv).rgb*layers.x + fetchColor(img[2],uv).rgb*layers.y+
+        fetchColor(img[3],uv).rgb*layers.z + fetchColor(img[4],uv).rgb*layers.w;
     result=vec4(mix(tex*light.rgb,f.fog.rgb,fogMix),1);
 #elif defined(SUN_ONLY)
 #ifdef SIMPLE_CUT
-    if (sample0.a*light.a < pc.scale.w) discard;
+    if (experiment!=2u && sample0.a*light.a < pc.scale.w) discard;
 #endif
     result=vec4(mix(sample0.rgb*light.rgb,f.fog.rgb,fogMix),sample0.a*light.a);
 #else
     float alpha=sample0.a*light.a;
-    if(alpha<pc.scale.w) discard;
+    if(experiment!=2u && alpha<pc.scale.w) discard;
     if(pc.flags.z==64u) {
         uvec2 cell=uvec2(clamp(floor((world.xy+f.eye.xy-pc.extra.xy)*pc.extra.z),vec2(0),vec2(3)));
         if(((pc.flags.w>>(cell.x+4u*cell.y))&1u)!=0u) discard;
     }
     vec3 c=sample0.rgb*(light.rgb+(pc.flags.z==64u?vec3(0):pc.extra.rgb));
     if ((pc.flags.x&64u)!=0u && pc.flags.z!=64u)
-        c=sample0.rgb*(light.rgb+pc.extra.rgb*texture(img[2],uv).rgb);
+        c=sample0.rgb*(light.rgb+pc.extra.rgb*fetchColor(img[2],uv).rgb);
     if ((pc.flags.x&512u)!=0u) {
         c=sample0.rgb*light.rgb*pc.extra.rgb*pc.extra.a;
         // Effect meshes store greyscale/opacity in the base texture, not display colours.
         if ((pc.flags.x&2097152u)!=0u)
-            c=texture(img[1],clamp(vec2(sample0.g,light.r*pc.extra.r),.003,.997)).rgb*pc.extra.a;
+            c=fetchColor(img[1],clamp(vec2(sample0.g,light.r*pc.extra.r),.003,.997)).rgb*pc.extra.a;
         if ((pc.flags.x&4194304u)!=0u)
-            alpha=texture(img[1],clamp(vec2(sample0.a,light.a),.003,.997)).a;
+            alpha=fetchColor(img[1],clamp(vec2(sample0.a,light.a),.003,.997)).a;
     }
     if ((pc.flags.x&16384u)!=0u) {
         vec2 q=(world.xy+f.eye.xy)*.028;

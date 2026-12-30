@@ -29,6 +29,22 @@ typedef struct UIVertex {
     float x, y, u, v;
     u32 color, add;
 } UIVertex;
+enum MatrixMode {
+    BASELINE,
+    FLAT_FRAG,
+    NO_DISCARD,
+    NO_TEXTURE,
+    NO_LIGHTS,
+    SHADER_COUNT,
+    NO_ACTORS = SHADER_COUNT,
+    NO_STATICS,
+    NO_LOD,
+    NO_TERRAIN,
+    NO_BLEND,
+    HALF_VIEW,
+    MATRIX_COUNT
+};
+extern int matrix_mode;
 void pipes_open(Buffer *scene, Buffer *bones);
 void pipes_geometry(int type, int mode, int cull);
 void pipes_begin(void);

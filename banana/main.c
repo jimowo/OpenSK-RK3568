@@ -135,7 +135,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "init %.2fs\n", now() - start);
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
-    int serial = option_on("OSK_SERIAL") || verify;
+    int matrix = option_on("OSK_MATRIX") && option_on("OSK_TEST");
+    static const u32 poses[] = {64, 159, 231};
+    unsigned pose = 0;
+    int serial = option_on("OSK_SERIAL") || verify || matrix;
     fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",
             mode ? mode : (graphics ? "title" : "river"), serial, shot, !cfg.no_audio, option_on("OSK_TEST"),
             option_on("OSK_REFERENCE"), verify);
@@ -160,12 +163,22 @@ int main(int argc, char **argv) {
             peak = f->draws.count;
         frames++;
         if (graphics) {
-            const double a = now();
+            double a = now();
             game += a - t;
             if (verify && !(frames % 120) && !osk_ui_active() && f->draws.count)
                 render_verify(f, frames);
             if (!verify && !osk_ui_active())
                 render_predict(f->draws.count);
+            if (matrix && pose < sizeof poses / sizeof poses[0] && t - start >= poses[pose] && !osk_ui_active() &&
+                f->draws.count) {
+                double before = now();
+                render_matrix(f, poses[pose++]);
+                double elapsed = now() - before;
+                a += elapsed;
+                start += elapsed;
+                last += elapsed;
+                printed += elapsed;
+            }
             render_start();
             session_draw(dt);
             const double b = now();

@@ -95,6 +95,7 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     case "$mode" in
         material4) export OSK_STAGE=4 OSK_MATERIAL_ORDER=1 ;;
         fixed4) export OSK_STAGE=4 OSK_FIXED_COST=1 ;;
+        matrix) export OSK_STAGE=4 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;
         stage[01234]) export OSK_STAGE=${mode#stage} ;;
         check[1234]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;

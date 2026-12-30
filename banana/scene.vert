@@ -30,6 +30,7 @@ layout(location=4) out vec3 world;
 vec3 affine(vec4 a, vec4 b, vec4 c, vec4 v) {
     return vec3(dot(a,v),dot(b,v),dot(c,v));
 }
+layout(constant_id=0) const uint experiment=0u;
 void main() {
 #ifdef BLOCK
     vec3 p=vec3(position.xyz);
@@ -122,6 +123,7 @@ void main() {
     }
     if ((flags&512u)!=0u) lighting=vec3(1.);
 #endif
+    if(experiment==4u) lighting=vec3(1);
     light=vec4(lighting*tint.rgb,tint.a*pc.bias.w);
     fogMix=clamp(f.horizon.a,0.,1.)*smoothstep(f.fog.a,f.sky.a,length(wp));
 }

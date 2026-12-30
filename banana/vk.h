@@ -49,6 +49,7 @@ typedef struct Renderer {
     Image color, depth;
     Buffer staging, readback;
     int astc;
+    double pass_ms;
     u32 view_epoch;
     u32 written, frame, slot, pending;
 } Renderer;

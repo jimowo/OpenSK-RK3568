@@ -411,6 +411,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         }
         for (u32 i = 0; i < 5; i++)
             views[i] = tex(p->layers[it->submesh][i]);
+        if (matrix_mode == NO_TERRAIN)
+            return 1;
         pipes_bind(OSK_VF_TERRAIN, SOLID);
         stats.land++;
     } else {
@@ -595,6 +597,10 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             mode = mode == SUN ? BLOCK : BLOCK_CUT;
             stats.blocks++;
         }
+        if ((matrix_mode == NO_BLEND && blend) || (matrix_mode == NO_ACTORS && type == OSK_VF_SKINNED) ||
+            (matrix_mode == NO_STATICS && !synth && !it->lod && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM)) ||
+            (matrix_mode == NO_LOD && it->lod))
+            return 1;
         stats.back += back;
         pipes_geometry(type, mode, back);
     }
@@ -715,6 +721,37 @@ void render_close(void) {
     }
     cache_close();
     vk_close();
+}
+
+/* Repeat the same immutable draw list without presenting diagnostic frames.
+ * Rotate order to distribute thermal and scheduling drift across variants. */
+void render_matrix(const OskAppFrame *f, u32 pose) {
+    static const char *names[MATRIX_COUNT] = {"base",    "flat", "discard", "texture", "lights", "actors",
+                                              "statics", "lod",  "terrain", "blend",   "half"};
+    static OskMeshLodCache frozen;
+    frozen = history;
+    fprintf(stderr, "pose=%u list=%u pressure=%.3f pos=%.1f,%.1f,%.1f\n", pose, f->draws.count, pressure,
+            f->player_pos[0], f->player_pos[1], f->player_pos[2]);
+    for (int round = -2; round < MATRIX_COUNT; round++) {
+        for (int j = 0; j < MATRIX_COUNT; j++) {
+            matrix_mode = (j * 7 + round + MATRIX_COUNT) % MATRIX_COUNT;
+            history = frozen;
+            render_start();
+            if (matrix_mode == HALF_VIEW)
+                pipes_viewport(0, 0, WIDTH / 2, HEIGHT / 2);
+            render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+            render_submit();
+            if (!render_wait() || !(vk.pass_ms > 0)) {
+                fprintf(stderr, "matrix missing GPU timestamp\n");
+                exit(4);
+            }
+            if (round >= 0)
+                fprintf(stderr, "matrix pose=%u round=%d mode=%s gpu=%.5f draws=%u tris=%u misses=%u\n", pose, round,
+                        names[matrix_mode], vk.pass_ms, stats.draws, stats.triangles, stats.misses);
+        }
+    }
+    matrix_mode = BASELINE;
+    history = frozen;
 }
 
 /* Diagnostic only. Reuse a single simulation step for two world passes, with

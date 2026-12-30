@@ -35,10 +35,12 @@ static void probe(u32 family_bits, float ns) {
         timing = VK_NULL_HANDLE;
 }
 static void results(void) {
+    vk.pass_ms = -1;
     u64 t[4];
     if (!timing ||
         vkGetQueryPoolResults(vk.device, timing, 0, 4, sizeof t, t, sizeof *t, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
         return;
+    vk.pass_ms = ((t[2] - t[1]) & tick_mask) * tick_ms;
     static double sum[3];
     static unsigned samples;
     for (int i = 0; i < 3; i++)

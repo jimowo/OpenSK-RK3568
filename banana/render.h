@@ -10,6 +10,7 @@ void render_predict(u32 count);
 float render_budget(double work_ms);
 void render_world(const OskFrameView *v, const OskDrawList *list, u32 first_person, u32 fp_count);
 void render_map_inset(const OskAppFrame *frame, const SwfQuad *q);
+void render_matrix(const OskAppFrame *f, u32 pose);
 void render_verify(const OskAppFrame *f, u32 frame);
 void render_submit(void);
 const u32 *render_wait(void);
