@@ -1,6 +1,7 @@
 #include "render.h"
 #include "cloud.h"
 #include "eight.h"
+#include "area8.h"
 #include "query.h"
 #include "asset/resource.h"
 #include "terrain.h"
@@ -281,6 +282,11 @@ static void camera(const OskFrameView *v) {
         narrow = aspect > 1.34f;
         if (narrow)
             osk_frustum_from_matrix(&frustum, s.vp);
+    }
+    if (trace8) {
+        memcpy(vp8, s.vp, sizeof vp8);
+        memset(coverage8, 0, sizeof coverage8);
+        touch8 = over8 = cross8 = 0;
     }
     if (section8)
         osk_run_sides(&sides8, s.vp);
@@ -832,6 +838,27 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 (*at)++;
             }
         }
+        if (trace8 && cut && !blend && !synth && !it->lod && !it->bones && !nr && type != OSK_VF_SKINNED &&
+            (u64)(io - base) + count * 2ull <= p->bytes) {
+            const u16 *idx = (const void *)(p->data + (io - base));
+            int valid = !(io & 1);
+            for (u32 i = 0; i < count; i++)
+                if (idx[i] >= sub->vertex_count)
+                    valid = 0;
+            u32 before = touch8;
+            if (valid)
+                for (u32 j = 0; j < instances; j++) {
+                    const float *w = instances == 1
+                                         ? pc.model
+                                         : (const float *)(bones[vk.slot].map + 16 * (pc.flags[1] - 1) + 48 * j);
+                    area8(m, p->data + (offsets[0] - base), idx, count, w);
+                }
+            Payload *tex8 = payload(bind->diffuse);
+            Resident *im = tex8 ? tex8->resident : NULL;
+            fprintf(stderr, "area8 pose=%u tex=%u samples=%u tail=%u ref=%u alpha=%.4f flags=%x tris=%u\n", pose8,
+                    bind->diffuse, touch8 - before, im ? im->tail_alpha : 0, mat->alpha_ref, pc.bias[3], mat->flags,
+                    count * instances / 3);
+        }
         /* draw_block folds scale and bias into pc.model. Test the original
          * camera-relative transform before that fold, exactly once. */
         if (section8 && p->sections && !nr && instances == 1 && it->world && !it->lod && !it->bones && !synth &&
@@ -1201,6 +1228,7 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                 if (!out || !(vk.pass_ms > 0))
                     exit(4);
                 if (trace8) {
+                    fprintf(stderr, "areaSum8 pose=%u samples=%u overlap=%u crossed=%u\n", pose, touch8, over8, cross8);
                     qsort(hot8, nhot8, sizeof *hot8, compare8);
                     for (u32 i = 0; i < nhot8 && i < 3; i++)
                         fprintf(stderr, "hot8 pose=%u rank=%u tex=%u indices=%u\n", pose, i + 1, hot8[i].texture,
