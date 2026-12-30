@@ -761,7 +761,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 const OskDrawItem *next = items + order[*at + 1];
                 if (audit)
                     ga.rejected[0]++;
-                if ((solid_hint && cut && (mat->flags & OSK_MAT_AT_SOLID)) ||
+                if ((solid_hint && cut && pc.scale[3] < 0 && (next->dither_fade || next->tint[3] || next->bones)) ||
                     (seven && (source == 0) != w_cloud_matrix(next->world)) || next->mesh != it->mesh ||
                     next->submesh != it->submesh || next->pass != it->pass || next->lod ||
                     (mode >= BLEND_PALETTE && memcmp(next->tint, it->tint, sizeof it->tint)) || !next->world ||
