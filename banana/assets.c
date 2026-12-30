@@ -3,7 +3,7 @@
 #include "assets.h"
 #include "asset/mesh_runs.h"
 #include "options.h"
-static int build_sections;
+static int build_sections, build_bounds;
 static size_t section_bytes, section_peak;
 #include "ranges.h"
 #include "gfx/gfx_meshlod.h"
@@ -47,6 +47,7 @@ static void cancel(void *u, void *cookie) {
         section_bytes -= p->sections->bytes;
         free(p->sections);
     }
+    free(p->bounds);
     free(p->materials);
     free(p->cells);
     free(p->layers);
@@ -129,6 +130,18 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
             return 0;
         memcpy(p->cells, cells, bytes);
     }
+    if (build_bounds && (m->vertex_format == OSK_VF_STATIC || m->vertex_format == OSK_VF_STATIC_NM)) {
+        p->bounds = calloc(m->submesh_count, sizeof *p->bounds);
+        if (p->bounds)
+            for (u32 i = 0; i < m->submesh_count; i++) {
+                if (!extent8(p->bounds + i, p->data + m->vertex_offset + (size_t)s[i].vertex_first * m->vertex_stride,
+                             m->vertex_stride, s[i].vertex_count, m->pos_scale, m->pos_bias)) {
+                    free(p->bounds);
+                    p->bounds = NULL;
+                    break;
+                }
+            }
+    }
     if (build_sections && !cells && m->index_count >= 3 * OSK_RUN_MIN_TRIS && m->vertex_format != OSK_VF_SKINNED) {
         p->sections = osk_mesh_runs_build(p->data, p->bytes, NULL);
         if (p->sections) {
@@ -171,6 +184,7 @@ static u32 texture(void *u, void *cookie, u32 first) {
     return publish(p, &assets.textures);
 }
 const OskGpuApi *assets_open(void (*release)(Payload *)) {
+    build_bounds = option_on("OSK_EXTENTS");
     build_sections = option_on("OSK_SECTIONS");
     release_gpu = release;
     static const OskGpuApi api = {.mesh_alloc = allocate,

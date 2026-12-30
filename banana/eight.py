@@ -32,6 +32,8 @@ def samples(log, names=MODES):
 def summarize(log, poses):
     names = ("base whole s256 s512 s1024 extra measure repeat".split()
              if "mode=s256 gpu=" in log else MODES)
+    if "mode=cutnear gpu=" in log:
+        names = "base trees cutnear near cutfar far combo repeat".split()
     data = samples(log, names)
     print("pose mode GPU savedGPU savedCPU removedCalls removedTris maxRGBpixels")
     for p in poses:
