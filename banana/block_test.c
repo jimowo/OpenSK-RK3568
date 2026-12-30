@@ -28,5 +28,16 @@ int main(void) {
         assert(cutout_key(key) >> 60 == 2);
         assert(cutout_key(key) < cutout_key((2ull << 60) + (1u << 18)));
     }
+    float center[3] = {0};
+    for (unsigned mask = 0; mask < 16; mask++) {
+        float lamps[5][9] = {0};
+        for (int i = 0; i < 4; i++) {
+            lamps[i][0] = (mask & (1u << i)) ? 3.f : 3.01f;
+            lamps[i][3] = 2.f;
+        }
+        assert(lamp_mask(center, 1, lamps, 5) == (int)mask);
+        assert(lamp_mask(center, 1, lamps, 2) == (int)(mask & 3));
+        assert(!lamp_mask(center, 1, lamps, 0));
+    }
     puts("block_test OK");
 }

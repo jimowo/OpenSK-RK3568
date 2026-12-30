@@ -296,7 +296,7 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
         return light_set(osk_actor_pl_sphere_mask(m->sphere, it->world, v->point_lights, v->point_light_count));
     }
     if (!(sub->sphere[3] > 0) || (sub->flags & (OSK_SUBMESH_ANIMATED | OSK_SUBMESH_BILLBOARD)))
-        return FULL_SHADER;
+        return stage >= 4 && !v->point_light_count ? NO_LAMPS : FULL_SHADER;
     float c[3];
     float r = osk_draw_world_sphere(it->world, sub->sphere, c) + 2.f;
     if (narrow) {
@@ -317,14 +317,7 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
                 return OFFSCREEN;
         }
     }
-    int mask = 0;
-    for (u32 i = 0; i < 4 && i < v->point_light_count; i++) {
-        const float *l = v->point_lights[i];
-        float dx = c[0] - l[0], dy = c[1] - l[1], dz = c[2] - l[2], range = r + fmaxf(1, fabsf(l[3]));
-        if (dx * dx + dy * dy + dz * dz <= range * range)
-            mask |= 1 << i;
-    }
-    return light_set(mask);
+    return light_set(lamp_mask(c, r, v->point_lights, v->point_light_count));
 }
 static int mirrored(const float *w) {
     return w && w[0] * (w[5] * w[10] - w[6] * w[9]) - w[1] * (w[4] * w[10] - w[6] * w[8]) +
@@ -352,6 +345,9 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
          * the frame governor. Stay below its 24 px block error limit. */
         if (it->lod && !v->world_map && !v->local_map)
             threshold = .75f * OSK_LODBLK_PX;
+        else if (predictive && !it->lod && !actor && it->pass == OSK_PASS_ALPHA_TEST &&
+                 !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER)) && mat->shader_class != OSK_SHADER_HAIR)
+            threshold = 2.f + 5.f * pressure;
         else if (!it->lod && !actor && radius < 120.f)
             threshold += (predictive ? 8.f : 6.f) * pressure * fminf(1.f, (120.f - radius) / 65.f);
     }

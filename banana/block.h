@@ -33,6 +33,17 @@ static inline int draw_block(Params *p, const float *sun) {
     return 1;
 }
 
+static inline int lamp_mask(const float c[3], float r, const float lamps[][9], u32 count) {
+    int mask = 0;
+    for (u32 i = 0; i < 4 && i < count; i++) {
+        const float *l = lamps[i];
+        float dx = c[0] - l[0], dy = c[1] - l[1], dz = c[2] - l[2], range = r + fmaxf(1, fabsf(l[3]));
+        if (dx * dx + dy * dy + dz * dz <= range * range)
+            mask |= 1 << i;
+    }
+
+    return mask;
+}
 static inline u64 cutout_key(u64 key) {
     return (key & (15ull << 60)) | (((key >> 18) & 63ull) << 54) | (((key >> 24) & 0xfffffffffull) << 18) |
            (key & 0x3ffffull);
