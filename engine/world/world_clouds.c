@@ -7,6 +7,7 @@
 #include <osk/world.h>
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "asset/resource.h"
@@ -72,6 +73,14 @@ int osk_world_clouds_set(const void *payload, u32 size) {
     memcpy(C.sets, sets, sizeof sets);
     memset(C.cur, 255, KINDS * 4u);
     return (int)C.ref_count;
+}
+
+/* The draw list borrows the exact world pointer from w_clouds_draws.
+ * Match only the matrix member, without comparing unrelated C pointers. */
+int w_cloud_matrix(const f32 *world) {
+    if (!world || !C.refs || !C.ref_count) return 0;
+    uintptr_t off = (uintptr_t)world - (uintptr_t)C.refs[0].world;
+    return off / sizeof(*C.refs) < C.ref_count && off % sizeof(*C.refs) == 0;
 }
 
 u32 osk_world_cloud_count(void) { return C.ref_count; }

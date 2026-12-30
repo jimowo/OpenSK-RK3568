@@ -100,6 +100,7 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         near6) export OSK_STAGE=5 OSK_NEAR_SWITCH=1 ;;
         mask6) export OSK_STAGE=5 OSK_MASK_SHADER=1 ;;
         occ6) export OSK_STAGE=5 OSK_OCC_NEON=1 OSK_CORE3=0 OSK_STATIC_OCC=1 OSK_PROFILE_GPU=1 ;;
+        matrix7) export OSK_STAGE=6 OSK_MATRIX=1 OSK_SEVEN=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         matrix6) export OSK_STAGE=5 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         matrix) export OSK_STAGE=4 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;

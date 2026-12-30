@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
     int shot = option_on("OSK_CAPTURE");
     int verify = option_on("OSK_VERIFY");
     int matrix = (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6")) && option_on("OSK_TEST");
-    static const u32 poses[] = {64, 159, 231};
+    const u32 poses[] = {64, 159, option_on("OSK_SEVEN") ? 168 : 231, 231};
     unsigned pose = 0;
     int serial = option_on("OSK_SERIAL") || verify || matrix;
     fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",
@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
                 render_verify(f, frames);
             if (!verify && !osk_ui_active())
                 render_predict(f->draws.count);
-            if (matrix && pose < sizeof poses / sizeof poses[0] && t - start >= poses[pose] && !osk_ui_active() &&
+            if (matrix && pose < (poses[2] == 168 ? 4u : 3u) && t - start >= poses[pose] && !osk_ui_active() &&
                 f->draws.count) {
                 double before = now();
                 render_matrix(f, poses[pose++]);

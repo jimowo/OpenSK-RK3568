@@ -6,6 +6,7 @@
 #include "gfx/gfx_meshlod.h"
 #include "world/cull.h"
 #include "world/world.h"
+#include "world/world_clouds.h"
 #include "pipeline.h"
 #include "texture.h"
 #include "gfx/gfx_alloc.h"
@@ -30,7 +31,9 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
-static int audit;
+static int audit, seven, omit;
+static u32 bins[6][3], hints;
+
 static int shader_mask, actor_fix, reorder, reuse, short_skin;
 static float distant_px = 18;
 static struct {
@@ -108,6 +111,7 @@ VkImageView blank(void) {
 }
 
 void render_open(void) {
+    seven = option_on("OSK_SEVEN");
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
     shader_mask = option_on("OSK_MASK_SHADER");
@@ -478,6 +482,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
     VkDeviceSize offsets[2] = {0};
     VkImageView views[5] = {white.view, white.view, white.view, white.view, white.view};
     VkBuffer streams_buf[2] = {geometry.buffer, geometry.buffer}, index_buf = geometry.buffer;
+    u32 source = 5;
     u32 group = 6, material = 0;
     u32 io, count, streams = 1, clamp = 0, instances = 1;
     OskMeshLodRange runs[16];
@@ -568,6 +573,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         }
         int cut = (mat->flags & OSK_MAT_ALPHA_TEST) || it->pass == OSK_PASS_ALPHA_TEST;
         int blend = (mat->flags & OSK_MAT_ALPHA_BLEND) || it->pass >= OSK_PASS_WATER;
+        if (seven) {
+            int pal = mat->flags & (OSK_MAT_PALETTE_ALPHA | OSK_MAT_PALETTE_COLOR);
+            source = w_cloud_matrix(it->world) ? 0 : blend ? (pal ? 1 : 2) : cut ? 3 : 4;
+            if (audit && cut && (mat->flags & OSK_MAT_AT_SOLID))
+                hints++;
+        }
         copy3(pc.scale, m->pos_scale, cut ? mat->alpha_ref / 255.f : -1.f);
         copy3(pc.bias, m->pos_bias, mat->alpha);
         memcpy(pc.uv, mat->uv_scale, 8);
@@ -693,7 +704,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 const OskDrawItem *next = items + order[*at + 1];
                 if (audit)
                     ga.rejected[0]++;
-                if (next->mesh != it->mesh || next->submesh != it->submesh || next->pass != it->pass || next->lod ||
+                if ((seven && (source == 0) != w_cloud_matrix(next->world)) || next->mesh != it->mesh ||
+                    next->submesh != it->submesh || next->pass != it->pass || next->lod ||
                     (mode >= BLEND_PALETTE && memcmp(next->tint, it->tint, sizeof it->tint)) || !next->world ||
                     mirrored(it->world) != mirrored(next->world) || classify(v, next, m, sub, mat, synth) != lighting)
                     break;
@@ -737,6 +749,8 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             mode = mode == SUN ? BLOCK : BLOCK_CUT;
             stats.blocks++;
         }
+        if (omit && (u32)omit == source + 1)
+            return 1;
         if ((matrix_mode == NO_BLEND && blend) || (matrix_mode == NO_ACTORS && type == OSK_VF_SKINNED) ||
             (matrix_mode == NO_STATICS && !synth && !it->lod && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM)) ||
             (matrix_mode == NO_LOD && it->lod))
@@ -755,6 +769,9 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
     for (u32 i = 0; i < nr; ++i) {
         if (audit) {
             u32 indices = runs[i].index_count * instances;
+            bins[source][0]++;
+            bins[source][1] += instances;
+            bins[source][2] += indices;
             ga.bucket[group].draws++;
             ga.bucket[group].instances += instances;
             ga.bucket[group].indices += indices;
@@ -979,10 +996,21 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
     frozen = history;
     fprintf(stderr, "pose=%u list=%u pressure=%.3f pos=%.1f,%.1f,%.1f\n", pose, f->draws.count, pressure,
             f->player_pos[0], f->player_pos[1], f->player_pos[2]);
+    static const char *classes[] = {"base", "cloud", "palette", "blend", "cut", "solid", "repeat"};
+    int modes = seven ? 7 : MATRIX_COUNT;
     for (int round = -2; round < MATRIX_COUNT; round++) {
-        for (int j = 0; j < MATRIX_COUNT; j++) {
+        for (int j = 0; j < modes; j++) {
             matrix_mode = (j * 7 + round + MATRIX_COUNT) % MATRIX_COUNT;
-            audit = matrix_mode == BASELINE && round == 0;
+            if (seven) {
+                omit = (j * 3 + round + modes) % modes;
+                matrix_mode = BASELINE;
+            }
+            audit = !omit && matrix_mode == BASELINE && round == 0;
+            if (audit) {
+                memset(bins, 0, sizeof bins);
+                hints = 0;
+            }
+            double begin = clock_ms();
             if (audit)
                 memset(&ga, 0, sizeof ga);
             history = frozen;
@@ -990,6 +1018,7 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
             if (matrix_mode == HALF_VIEW)
                 pipes_viewport(0, 0, WIDTH / 2, HEIGHT / 2);
             render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+            double recorded = clock_ms() - begin;
             render_submit();
             if (!render_wait() || !(vk.pass_ms > 0)) {
                 fprintf(stderr, "matrix missing GPU timestamp\n");
@@ -1006,13 +1035,22 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
                     fprintf(stderr, "bucket pose=%u group=%d draws=%u instances=%u indices=%u peak=%u id=%u/%u\n", pose,
                             g, ga.bucket[g].draws, ga.bucket[g].instances, ga.bucket[g].indices, ga.bucket[g].peak,
                             ga.bucket[g].mesh, ga.bucket[g].material);
+                if (seven)
+                    for (int b = 0; b < 5; b++)
+                        fprintf(stderr, "source pose=%u kind=%s calls=%u instances=%u indices=%u hints=%u clouds=%u\n",
+                                pose, classes[b + 1], bins[b][0], bins[b][1], bins[b][2], hints,
+                                osk_world_stats()->draws_cloud);
                 audit = 0;
             }
-            if (round >= 0)
+            if (seven && round >= 0)
+                fprintf(stderr, "seven pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u miss=%u\n", pose,
+                        round, classes[omit], vk.pass_ms, recorded, stats.draws, stats.triangles, stats.misses);
+            else if (round >= 0)
                 fprintf(stderr, "matrix pose=%u round=%d mode=%s gpu=%.5f draws=%u tris=%u misses=%u\n", pose, round,
                         names[matrix_mode], vk.pass_ms, stats.draws, stats.triangles, stats.misses);
         }
     }
+    omit = 0;
     matrix_mode = BASELINE;
     history = frozen;
 }
