@@ -97,8 +97,8 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
         fixed4) export OSK_STAGE=4 OSK_FIXED_COST=1 ;;
         matrix) export OSK_STAGE=4 OSK_MATRIX=1 OSK_PROFILE_GPU=1 OSK_SERIAL=1 OSK_SECONDS=240 ;;
         profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;
-        stage[01234]) export OSK_STAGE=${mode#stage} ;;
-        check[1234]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        stage[012345]) export OSK_STAGE=${mode#stage} ;;
+        check[12345]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
         rgba) export OSK_STAGE=3 OSK_NO_ASTC=1 ;;
         far) export OSK_STAGE=3 OSK_FULL_DISTANCE=1 ;;
         serial) export OSK_STAGE=0 OSK_SERIAL=1 ;;

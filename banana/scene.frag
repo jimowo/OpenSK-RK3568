@@ -21,7 +21,15 @@ vec4 fetchColor(sampler2D src,vec2 coord){
 void main(){
     if(experiment==1u){result=vec4(0.5,0.5,0.5,1);return;}
     vec4 sample0=fetchColor(img[0],uv);
-#ifdef LAND
+#if defined(FAST_EFFECT)
+    vec3 c=sample0.rgb*light.rgb*pc.extra.rgb*pc.extra.a;
+    result=vec4(mix(c,f.fog.rgb,fogMix),sample0.a*light.a);
+#elif defined(FAST_WATER)
+    vec2 q=(world.xy+f.eye.xy)*.028;
+    float ripple=sin(q.x+f.eye.w)*cos(q.y+q.x*.45-f.eye.w*.7);
+    vec3 c=mix(vec3(.055,.18,.22),f.horizon.rgb,.27+.07*ripple);
+    result=vec4(mix(c,f.fog.rgb,fogMix),.77);
+#elif defined(LAND)
     vec3 tex=sample0.rgb*max(0.,1.-dot(layers,vec4(1)))+
         fetchColor(img[1],uv).rgb*layers.x + fetchColor(img[2],uv).rgb*layers.y+
         fetchColor(img[3],uv).rgb*layers.z + fetchColor(img[4],uv).rgb*layers.w;

@@ -57,6 +57,8 @@ float render_budget(double work_ms) {
         avg_prediction = 0;
         fprintf(stderr, "cost predicted=%.2f offset=%.2f blocks=%u subsets=%u ordered=%u\n", predicted, correction,
                 stats.blocks, stats.subsets, stats.ordered);
+        fprintf(stderr, "blends plain=%u effect=%u water=%u other=%u\n", stats.blends[0], stats.blends[1],
+                stats.blends[2], stats.blends[3]);
         return pressure;
     }
     if (work_ms > 17.2)
@@ -551,6 +553,16 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             else if (cut)
                 mode = SUN_ALPHA_TEST;
         }
+        if (blend) {
+            int kind = 3;
+            if (!cut && !synth && pc.flags[2] != 64 && type != PARTICLE &&
+                !(mat->flags & (OSK_MAT_PALETTE_ALPHA | OSK_MAT_PALETTE_COLOR | OSK_MAT_GLOW))) {
+                kind = mat->flags & OSK_MAT_WATER ? 2 : mat->flags & OSK_MAT_EFFECT ? 1 : 0;
+                if (stage >= 5 && !reference)
+                    mode = BLEND_PLAIN + 2 * kind + (mode == ADD);
+            }
+            stats.blends[kind]++;
+        }
         int back = stage && !reference && type != OSK_VF_SKINNED && !synth && !blend && !cut && !it->lod &&
                    !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_EFFECT | OSK_MAT_WATER)) && !mirrored(it->world);
         /* Only consecutive, opaque, identical ranges can share a draw. Matrices
@@ -759,10 +771,18 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
  * this test. Neither image leaves memory. */
 void render_verify(const OskAppFrame *f, u32 frame) {
     static u32 first[WIDTH * HEIGHT], second[WIDTH * HEIGHT];
-    int saved = reference;
+    int saved = reference, saved_stage = stage;
+    static OskMeshLodCache prior;
+    prior = history;
     u32 original_draws = 0;
     for (int i = 0; i < 2; i++) {
-        reference = !i;
+        /* check5 isolates the blend shaders. Keep earlier culling, ordering
+         * and LOD decisions identical in both passes. */
+        history = prior;
+        if (saved_stage == 5)
+            stage = 4 + i;
+        else
+            reference = !i;
         render_start();
         render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
         render_submit();
@@ -773,6 +793,8 @@ void render_verify(const OskAppFrame *f, u32 frame) {
         if (!i)
             original_draws = stats.draws;
     }
+    stage = saved_stage;
+    history = prior;
     reference = saved;
     u32 changed = 0, above_one = 0;
     int largest = 0;

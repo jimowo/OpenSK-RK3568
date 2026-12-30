@@ -17,7 +17,10 @@ enum {
     SUN_ALPHA_TEST = 7,
     BLOCK = 8,
     BLOCK_CUT = 9,
-    MODES = 10
+    BLEND_PLAIN = 10,
+    BLEND_EFFECT = 12,
+    BLEND_WATER = 14,
+    MODES = 16
 };
 typedef struct Scene {
     float vp[16];

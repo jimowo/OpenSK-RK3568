@@ -12,6 +12,8 @@
 #include "vs_sky.h"
 #include "vs_ui.h"
 #include "fs_scene.h"
+#include "fs_water.h"
+#include "fs_effect.h"
 #include "fs_land.h"
 #include "fs_sky.h"
 #include "fs_ui.h"
@@ -102,18 +104,19 @@ static VkPipeline compile_pipe(u32 variant, int cull, int type, int mode, VkShad
                                                      .lineWidth = 1};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    int opaque = mode != ALPHA && mode != ADD;
+    int opaque = mode != ALPHA && mode != ADD && mode < BLEND_PLAIN;
+    int additive = mode == ADD || (mode >= BLEND_PLAIN && (mode & 1));
     VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                    .depthTestEnable = type != SKY && type != UI,
                                                    .depthWriteEnable = opaque && type != SKY,
                                                    .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL};
-    VkPipelineColorBlendAttachmentState color = {
-        .blendEnable = !opaque,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-        .dstColorBlendFactor = mode == ADD ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorWriteMask = 15};
+    VkPipelineColorBlendAttachmentState color = {.blendEnable = !opaque,
+                                                 .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+                                                 .dstColorBlendFactor = additive ? VK_BLEND_FACTOR_ONE
+                                                                                 : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                 .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                 .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                 .colorWriteMask = 15};
     VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                               .attachmentCount = 1,
                                               .pAttachments = &color};
@@ -230,6 +233,16 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                 pipes[0][c][i][LIT_PLAIN] = create(c, i, LIT_PLAIN, vs[i], solid);
                 pipes[0][c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
                 pipes[0][c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
+                if (!c && optimization_stage() >= 5) {
+                    VkShaderModule fx = MODULE(fs_effect), water = MODULE(fs_water);
+                    for (int a = 0; a < 2; a++) {
+                        pipes[0][0][i][BLEND_PLAIN + a] = create(0, i, BLEND_PLAIN + a, vs[i], solid);
+                        pipes[0][0][i][BLEND_EFFECT + a] = create(0, i, BLEND_EFFECT + a, vs[i], fx);
+                        pipes[0][0][i][BLEND_WATER + a] = create(0, i, BLEND_WATER + a, vs[i], water);
+                    }
+                    vkDestroyShaderModule(vk.device, fx, NULL);
+                    vkDestroyShaderModule(vk.device, water, NULL);
+                }
                 if (i != OSK_VF_SKINNED) {
                     VkShaderModule block = MODULE(vs_block);
                     pipes[0][c][i][BLOCK] = create(c, i, BLOCK, block, solid);
