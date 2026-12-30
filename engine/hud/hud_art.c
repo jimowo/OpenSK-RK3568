@@ -114,6 +114,17 @@ static void grow(OskHudList *o, u32 i0, f32 px, f32 py, f32 k) {
     }
 }
 
+#ifdef OSK_BANANA
+/* The 4:3 display spans y = -88..632 in the 960-wide HUD coordinate system.
+ * Move complete groups so fills, glows and frames stay registered. */
+static void panel_move(OskHudList *o, u32 first, f32 dx, f32 dy) {
+    for (u32 i = first; i < o->quad_count; ++i) {
+        o->quads[i].x += dx;
+        o->quads[i].y += dy;
+    }
+}
+#endif
+
 static const OskHudFont *font(const char *sym, f32 px) {
     const OskHudFont *best = NULL;
     f32 bd = 1e9f;
@@ -369,7 +380,7 @@ int osk_hud_subtitle(OskHudList *o, const char *s) {
     const f32 cx = a->x + a->aux[0] * 0.5f;
 #ifdef OSK_BANANA
     /* 4:3 scanout extends 88 virtual pixels below the 544-line stage. */
-    const f32 bottom = 612.f;
+    const f32 bottom = 597.f;
 #else
     const f32 bottom = a->y + a->aux[1];
 #endif
@@ -779,6 +790,9 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
     const f32 top_x = cf ? cf->x + cf->w * 0.5f : OSK_HUD_W * 0.5f, top_y = cf ? cf->y : 16.f;
     const f32 mid_x = ch ? ch->x + ch->w * 0.5f : OSK_HUD_W * 0.5f, mid_y = ch ? ch->y + ch->h * 0.5f : OSK_HUD_H * 0.5f;
     u32 g0 = o->quad_count;
+#ifdef OSK_BANANA
+    const u32 compass_start = g0;
+#endif
     /* ---- compass */
     const OskHudSprite *strip = sprite("compass_strip");
     spr_full(o, cf, 1.f);
@@ -866,6 +880,9 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         hud_enemy_meter(h, in, fr);
     }
     grow(o, g0, top_x, top_y, hs);
+#ifdef OSK_BANANA
+    panel_move(o, compass_start, 0.f, -70.f - top_y);
+#endif
     /* ---- floating quest markers: the tip over the target */
     const OskHudSprite *fm = in->float_count ? sprite("marker_quest") : NULL;
     for (u32 i = 0; fm && i < in->float_count; i++) {
@@ -965,14 +982,23 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         meter(o, "charge_l", h->pct[3] / 100.f, al[3]);
         spr_full(o, sprite("flash_magicka"), flash_alpha(&h->flash_f[0], kFlashMagicka, 30, fr));
         if (me) grow(o, g0, me->x, me->y + me->h, ms);
+#ifdef OSK_BANANA
+        if (me) panel_move(o, g0, 14.f - me->x, 622.f - me->y - me->h);
+#endif
         g0 = o->quad_count;
         meter(o, "health", h->pct[0] / 100.f, al[0]);
         if (he) grow(o, g0, he->x + he->w * 0.5f, he->y + he->h, ms);
+#ifdef OSK_BANANA
+        if (he) panel_move(o, g0, 0.f, 622.f - he->y - he->h);
+#endif
         g0 = o->quad_count;
         meter(o, "stamina", h->pct[2] / 100.f, al[2]);
         meter(o, "charge_r", h->pct[4] / 100.f, al[4]);
         spr_full(o, sprite("flash_stamina"), flash_alpha(&h->flash_f[1], kFlashStamina, 30, fr));
         if (se) grow(o, g0, se->x + se->w, se->y + se->h, ms);
+#ifdef OSK_BANANA
+        if (se) panel_move(o, g0, 946.f - se->x - se->w, 622.f - se->y - se->h);
+#endif
     }
     /* ---- arrow count (ShowArrowCount; ArrowInfoInstance: 0..14 fade in, PlayReverse at 299; hide = reverse from 15) */
     g0 = o->quad_count;
@@ -1003,6 +1029,9 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         }
         const OskHudSprite *ai = sprite("arrow_icon");
         if (ai) grow(o, g0, ai->x + ai->w, ai->y + ai->h, hs);
+#ifdef OSK_BANANA
+        if (ai) panel_move(o, g0, 946.f - ai->x - ai->w, 585.f - ai->y - ai->h);
+#endif
     }
     /* ---- sneak eye above the crosshair: SneakAnimInstance 'invisible' .. 'visible' by detection; the meter fades in
      * / out over 5 frames; the label (SneakTextHolder) fades in over 4 frames on every change, holds to frame 40 and

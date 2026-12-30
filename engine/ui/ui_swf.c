@@ -17,6 +17,7 @@
 #include "ui/ui_data.h"
 #include "ui/ui_help.h"
 #include "ui/ui_internal.h"
+#include "ui/ui_language.h"
 #include "ui/ui_swf_int.h"
 
 #define MAX_IMAGES 12
@@ -416,18 +417,22 @@ static void emit(void *user, const SwfQuad *q) {
             ax = 944.f;
             if (q->x[0] < 150.f && q->x[1] < 150.f && q->y[0] > 350.f)
                 sx = sy = 1.f;
+        } else if (screen == OSK_UI_PAUSE) {
+            /* The journal has a TV-safe inner panel and a wider footer. */
+            const float cy = (q->y[0] + q->y[2]) * .5f;
+            sx = cy > 469.f ? 1.10f : 1.25f;
+            sy = 1.47f;
         } else if (screen == OSK_UI_LOADING) {
             ay = 136.f; /* move the loading tip into the lower margin */
         } else if (screen == OSK_UI_BOX || screen == OSK_UI_TUTORIAL) {
             sx = sy = 1.23f;
         }
-        /* A little extra horizontal room inside CJK glyph cells keeps
-         * the taller toolbar and list text close to its original aspect. */
-        const float cx = (q->x[0] + q->x[2]) * .5f;
-        const float stretch = q->img <= SWF_LETTERS && sx == 1.f && sy > sx ? .10f : 0.f;
+        /* Keep glyphs close to square without moving their baselines apart. */
+        const float cy = (q->y[0] + q->y[2]) * .5f;
+        const float glyph_y = q->img <= SWF_LETTERS && sy > sx * 1.08f ? sx * 1.08f : sy;
         for (int j = 0; j < 4; j++) {
-            panel.x[j] = ax + (q->x[j] - ax) * sx + (q->x[j] - cx) * stretch;
-            panel.y[j] = ay + (q->y[j] - ay) * sy;
+            panel.x[j] = ax + (q->x[j] - ax) * sx;
+            panel.y[j] = ay + (cy - ay) * sy + (q->y[j] - cy) * glyph_y;
         }
         q = &panel;
     }
@@ -489,6 +494,11 @@ void swfm_date(char *out, size_t n, f32 hour, u32 day) { /* "Sundas, 12:02 PM, 1
         if (++m == 12) m = 0, y++;
     }
     int mins = (int)(hour * 60.f + 0.001f), h = mins / 60 % 24, mi = mins % 60;
+    if (ui_zh_hans()) {
+        snprintf(out, n, "4E %u   %02u/%02u   %s   %02d:%02d", (unsigned)y,
+                 (unsigned)m + 1, (unsigned)d, ui_say(wd[day % 7]), h, mi);
+        return;
+    }
     const char *suf = d % 100 / 10 == 1 ? "th" : d % 10 == 1 ? "st" : d % 10 == 2 ? "nd" : d % 10 == 3 ? "rd" : "th";
     snprintf(out, n, "%s, %d:%02d %s, %u%s%s%s, 4E %u", ui_say(wd[day % 7]), h % 12 ? h % 12 : 12, mi, ui_say(h < 12 ? "AM" : "PM"), (unsigned)d, ui_say(suf), ui_say(" of "), ui_say(mo[m]),
              (unsigned)y);

@@ -322,6 +322,15 @@ static void layout(P *p, Text *t, float k) {
             const int wide = !g && osk_letters_get(c, fs, fs, &lp);
             if (!g && !wide) g = glyph(p, sz, c == 0xA0 ? ' ' : '?');
             float adv = (wide ? lp.advance : (g ? wf(g[1]) : 0) * ks) + f->spacing;
+#ifdef OSK_BANANA
+            /* The condensed Latin font's negative tracking can overlap CJK
+             * strokes. Use the same padded advance for layout and drawing. */
+            if (wide && osk_letter_wide(c)) {
+                float step = lp.advance + fs * .12f;
+                if (adv < step) adv = step;
+                if (wrap && l->lead < fs * .12f) l->lead = fs * .12f;
+            }
+#endif
             if (osk_letter_break(prev, c)) { /* between two letters of a language without spaces */
                 brk = at;
                 brk_g = t->ng;
