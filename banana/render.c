@@ -345,9 +345,6 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
          * the frame governor. Stay below its 24 px block error limit. */
         if (it->lod && !v->world_map && !v->local_map)
             threshold = .75f * OSK_LODBLK_PX;
-        else if (predictive && !it->lod && !actor && it->pass == OSK_PASS_ALPHA_TEST &&
-                 !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER)) && mat->shader_class != OSK_SHADER_HAIR)
-            threshold = 2.f + 5.f * pressure;
         else if (!it->lod && !actor && radius < 120.f)
             threshold += (predictive ? 8.f : 6.f) * pressure * fminf(1.f, (120.f - radius) / 65.f);
     }

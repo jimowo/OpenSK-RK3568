@@ -39,19 +39,17 @@ void main() {
     vec3 n=normal.xyz;
 #ifdef SKIN
     if(pc.flags.y!=0u) {
-        // Accumulate the three weighted rows once for both attributes.
-        vec4 a=vec4(0), d=vec4(0), c=vec4(0);
+        vec3 pos=vec3(0), norm=vec3(0);
         for (int k=0;k<4;++k) {
             uint b=pc.flags.y-1u+indices[k]*3u;
             float w=boneWeights[k];
             if(w>0.0) {
-                a+=skin.rows[b]*w;
-                d+=skin.rows[b+1]*w;
-                c+=skin.rows[b+2]*w;
+                vec4 a=skin.rows[b],d=skin.rows[b+1],c=skin.rows[b+2];
+                pos+=affine(a,d,c,vec4(p,1))*w;
+                norm+=affine(a,d,c,vec4(n,0))*w;
             }
         }
-        p=affine(a,d,c,vec4(p,1));
-        n=affine(a,d,c,vec4(n,0));
+        p=pos; n=norm;
     }
 #endif
     vec4 a0=pc.model[0],a1=pc.model[1],a2=pc.model[2];
