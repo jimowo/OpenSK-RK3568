@@ -318,7 +318,11 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
         float radius = m->sphere[3] * k;
         if (actor && h < 90.f)
             threshold += 1.4f * pressure;
-        if (!actor && radius < 120.f)
+        /* Like the Vita renderer, keep mountain silhouettes independent of
+         * the frame governor. Stay below its 24 px block error limit. */
+        if (it->lod && !v->world_map && !v->local_map)
+            threshold = .75f * OSK_LODBLK_PX;
+        else if (!it->lod && !actor && radius < 120.f)
             threshold += 6.f * pressure * fminf(1.f, (120.f - radius) / 65.f);
     }
     u32 lv = osk_meshlod_select_cached(&history, it->world, it->mesh, t->error, t->level_count, k, threshold);
@@ -507,6 +511,16 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (!blend && lighting == NO_LAMPS) {
             mode = (cut || pc.flags[2] == 64 || (mat->flags & OSK_MAT_GLOW)) ? SUN_CUT : SUN;
             stats.sun_only++;
+        }
+        /* Plain opaque lighting needs neither a discard instruction nor the
+         * effect shader's world position, even with nearby point lights. */
+        if (stage >= 3 && !reference && !synth && !blend && pc.flags[2] != 64 &&
+            !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER | OSK_MAT_GLOW)) &&
+            (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM || type == OSK_VF_SKINNED)) {
+            if (lighting == FULL_SHADER)
+                mode = cut ? LIT_ALPHA_TEST : LIT_PLAIN;
+            else if (cut)
+                mode = SUN_ALPHA_TEST;
         }
         int back = stage && !reference && type != OSK_VF_SKINNED && !synth && !blend && !cut && !it->lod &&
                    !(mat->flags & (OSK_MAT_TWO_SIDED | OSK_MAT_EFFECT | OSK_MAT_WATER)) && !mirrored(it->world);

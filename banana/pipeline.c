@@ -3,6 +3,7 @@
 #include "vs_sun.h"
 #include "vs_skin_sun.h"
 #include "fs_sun.h"
+#include "fs_cut.h"
 #include "vs_particle.h"
 #include "vs_land.h"
 #include "vs_skin.h"
@@ -93,7 +94,7 @@ static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShad
                                                      .lineWidth = 1};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    int opaque = mode == SOLID || mode == SUN || mode == SUN_CUT;
+    int opaque = mode != ALPHA && mode != ADD;
     VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                    .depthTestEnable = type != SKY && type != UI,
                                                    .depthWriteEnable = opaque && type != SKY,
@@ -207,6 +208,11 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                 VkShaderModule solid = MODULE(fs_sun);
                 pipes[c][i][SUN] = create(c, i, SUN, cheap, solid);
                 pipes[c][i][SUN_CUT] = create(c, i, SUN_CUT, cheap, fs[i]);
+                VkShaderModule cut = MODULE(fs_cut);
+                pipes[c][i][LIT_PLAIN] = create(c, i, LIT_PLAIN, vs[i], solid);
+                pipes[c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
+                pipes[c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
+                vkDestroyShaderModule(vk.device, cut, NULL);
                 vkDestroyShaderModule(vk.device, cheap, NULL);
                 vkDestroyShaderModule(vk.device, solid, NULL);
             }
