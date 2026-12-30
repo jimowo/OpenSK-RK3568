@@ -1,5 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+precision highp float;
+precision highp int;
 #include "frame.glsl"
 // An OskParticleDraw supplies one 32-byte instance per camera-facing quad.
 layout(location=0) in ivec4 corner;
@@ -8,9 +10,9 @@ layout(location=2) in vec4 color;
 layout(location=3) in vec2 rotation;
 layout(location=4) in vec4 rect;
 layout(location=0) out vec2 uv;
-layout(location=1) out vec4 light;
-layout(location=2) out vec4 layers;
-layout(location=3) out float fogMix;
+layout(location=1) out mediump vec4 light;
+
+layout(location=3) out mediump float fogMix;
 layout(location=4) out vec3 world;
 void main() {
     vec2 p=vec2(corner.xy);
@@ -22,6 +24,5 @@ void main() {
     world=wp;
     uv=mix(rect.xy,rect.zw,vec2(.5)+p*vec2(.5,-.5))*pc.uv.xy+pc.uv.zw;
     light=vec4(color.rgb,color.a*pc.bias.w);
-    layers=vec4(0);
     fogMix=clamp(f.horizon.a,0.,1.)*smoothstep(f.fog.a,f.sky.a,length(wp));
 }

@@ -1,12 +1,18 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+precision highp float;
+precision highp int;
 #include "frame.glsl"
 layout(set=1,binding=0) uniform sampler2D img[5];
 layout(location=0) in vec2 uv;
-layout(location=1) in vec4 light;
-layout(location=2) in vec4 layers;
-layout(location=3) in float fogMix;
+layout(location=1) in mediump vec4 light;
+#ifdef LAND
+layout(location=2) in mediump vec4 layers;
+#endif
+layout(location=3) in mediump float fogMix;
+#if !defined(SUN_ONLY) && !defined(LAND)
 layout(location=4) in vec3 world;
+#endif
 layout(location=0) out vec4 result;
 void main(){
     vec4 sample0=texture(img[0],uv);

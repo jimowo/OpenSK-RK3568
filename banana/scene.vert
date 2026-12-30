@@ -1,5 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+precision highp float;
+precision highp int;
 #include "frame.glsl"
 layout(location=0) in ivec4 position;
 layout(location=1) in vec4 normal;
@@ -17,10 +19,14 @@ layout(location=5) in vec4 boneWeights;
 layout(set=0,binding=1,std430) readonly buffer Bones { vec4 rows[]; } skin;
 #endif
 layout(location=0) out vec2 uv;
-layout(location=1) out vec4 light;
-layout(location=2) out vec4 layers;
-layout(location=3) out float fogMix;
+layout(location=1) out mediump vec4 light;
+#ifdef LAND
+layout(location=2) out mediump vec4 layers;
+#endif
+layout(location=3) out mediump float fogMix;
+#if !defined(BLOCK) && !defined(LAND)
 layout(location=4) out vec3 world;
+#endif
 vec3 affine(vec4 a, vec4 b, vec4 c, vec4 v) {
     return vec3(dot(a,v),dot(b,v),dot(c,v));
 }
@@ -77,7 +83,6 @@ void main() {
     sun=color.a;
 #else
     uv=uv0*pc.uv.xy+pc.uv.zw;
-    layers=vec4(0);
     vec4 tint=vec4((flags&8u)!=0u?color.rgb:vec3(1),(flags&16u)!=0u?color.a:1.0);
     if(pc.flags.z==1u) {
         wp.xy+=vec2(wp.y,-wp.x)*inversesqrt(max(dot(wp.xy,wp.xy),1.0))*normal.x*color.a*pc.extra.a;
@@ -99,7 +104,9 @@ void main() {
 #endif
     vec4 v=vec4(wp,1);
     gl_Position=vec4(dot(f.vp[0],v),-dot(f.vp[1],v),dot(f.vp[2],v),dot(f.vp[3],v));
+#if !defined(BLOCK) && !defined(LAND)
     world=wp;
+#endif
 #ifdef BLOCK
     vec3 lighting=f.ambient.rgb+f.sunlight.rgb*max(0.,dot(n,pc.extra.xyz));
 #else
