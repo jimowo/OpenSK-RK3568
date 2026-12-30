@@ -164,6 +164,8 @@ int main(int argc, char **argv) {
             game += a - t;
             if (verify && !(frames % 120) && !osk_ui_active() && f->draws.count)
                 render_verify(f, frames);
+            if (!verify && !osk_ui_active())
+                render_predict(f->draws.count);
             render_start();
             session_draw(dt);
             const double b = now();

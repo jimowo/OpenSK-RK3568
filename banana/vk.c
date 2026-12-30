@@ -5,6 +5,51 @@
 #include <unistd.h>
 #include "gfx/gfx_alloc.h"
 Renderer vk;
+static VkQueryPool timing;
+static u64 tick_mask;
+static double tick_ms;
+static void probe(u32 family_bits, float ns) {
+    VkPhysicalDeviceExternalImageFormatInfo ext = {.sType =
+                                                       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+                                                   .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+    VkPhysicalDeviceImageFormatInfo2 info = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+                                             .pNext = &ext,
+                                             .format = VK_FORMAT_R8G8B8A8_UNORM,
+                                             .type = VK_IMAGE_TYPE_2D,
+                                             .tiling = VK_IMAGE_TILING_LINEAR,
+                                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+    VkExternalImageFormatProperties external = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+    VkImageFormatProperties2 out = {.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, .pNext = &external};
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties2(vk.gpu, &info, &out);
+    fprintf(stderr, "probe timestamp_bits=%u period_ns=%g linear_dma_result=%d importable=%d\n", family_bits, ns,
+            result,
+            result == VK_SUCCESS && !!(external.externalMemoryProperties.externalMemoryFeatures &
+                                       VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT));
+    if (!family_bits || !option_on("OSK_PROFILE_GPU"))
+        return;
+    tick_mask = UINT64_MAX >> (64 - family_bits);
+    tick_ms = ns * 1e-6;
+    VkQueryPoolCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 4};
+    if (vkCreateQueryPool(vk.device, &ci, NULL, &timing) != VK_SUCCESS)
+        timing = VK_NULL_HANDLE;
+}
+static void results(void) {
+    u64 t[4];
+    if (!timing ||
+        vkGetQueryPoolResults(vk.device, timing, 0, 4, sizeof t, t, sizeof *t, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+        return;
+    static double sum[3];
+    static unsigned samples;
+    for (int i = 0; i < 3; i++)
+        sum[i] += ((t[i + 1] - t[i]) & tick_mask) * tick_ms;
+    if (++samples == 120) {
+        fprintf(stderr, "gpu_ms upload=%.3f render=%.3f copy=%.3f\n", sum[0] / samples, sum[1] / samples,
+                sum[2] / samples);
+        memset(sum, 0, sizeof sum);
+        samples = 0;
+    }
+}
 
 enum { MB = 1024 * 1024, BLOCK = 16 * MB, NHEAP = 24, NODES = 4096 };
 typedef struct Heap {
@@ -104,6 +149,8 @@ static int make_image(Image *im, u32 w, u32 h, u32 levels, VkFormat format, VkIm
 void vk_drop_image(Image *im) {
     if (!im->image)
         return;
+    if (im->view)
+        vk.view_epoch++;
     vkDestroyImageView(vk.device, im->view, NULL);
     vkDestroyImage(vk.device, im->image, NULL);
     if (im->heap)
@@ -290,6 +337,7 @@ void vk_open(void) {
         dc.enabledExtensionCount = 0;
         VK_CALL(vkCreateDevice(vk.gpu, &dc, NULL, &vk.device));
     }
+    probe(fam[family].timestampValidBits, props.limits.timestampPeriod);
     vkGetDeviceQueue(vk.device, family, 0, &vk.queue);
     VkCommandPoolCreateInfo cp = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = family};
     for (int i = 0; i < FRAME_SLOTS; i++) {
@@ -321,6 +369,11 @@ void vk_begin(void) {
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     for (int i = 0; i < 2; i++)
         VK_CALL(vkBeginCommandBuffer(vk.cmd[i], &begin));
+    if (timing) {
+        vkCmdResetQueryPool(vk.cmd[0], timing, 0, 4);
+        vkCmdWriteTimestamp(vk.cmd[0], VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timing, 0);
+        vkCmdWriteTimestamp(vk.cmd[0], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timing, 1);
+    }
     VkClearValue clear[2] = {{.color = {{.014f, .022f, .035f, 1.f}}}, {.depthStencil = {1.f, 0}}};
     VkRenderPassBeginInfo rp = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
                                 .renderPass = vk.pass,
@@ -332,10 +385,14 @@ void vk_begin(void) {
 }
 void vk_submit(void) {
     vkCmdEndRenderPass(vk.cmd[1]);
+    if (timing)
+        vkCmdWriteTimestamp(vk.cmd[1], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timing, 2);
     VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                               .imageExtent = {WIDTH, HEIGHT, 1}};
     vkCmdCopyImageToBuffer(vk.cmd[1], vk.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                            direct ? scanout[display_index()].buffer : vk.readback.buffer, 1, &copy);
+    if (timing)
+        vkCmdWriteTimestamp(vk.cmd[1], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timing, 3);
     VkMemoryBarrier m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                          .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
@@ -352,11 +409,14 @@ const u32 *vk_finish(void) {
         return NULL;
     vk.pending = 0;
     VK_CALL(vkWaitForFences(vk.device, 1, &vk.fence, VK_TRUE, 5000000000ull));
+    results();
     VK_CALL(vkResetFences(vk.device, 1, &vk.fence));
     return direct ? display_pixels() : (u32 *)vk.readback.map;
 }
 void vk_close(void) {
     vkDeviceWaitIdle(vk.device);
+    if (timing)
+        vkDestroyQueryPool(vk.device, timing, NULL);
     vkDestroyFramebuffer(vk.device, vk.framebuffer, NULL);
     vkDestroyRenderPass(vk.device, vk.pass, NULL);
     vk_drop_image(&vk.depth);

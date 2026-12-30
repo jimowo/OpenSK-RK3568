@@ -35,6 +35,15 @@ class TestLogs(unittest.TestCase):
         self.assertAlmostEqual(report.report(self.path, 3.25, 7), 30.)
         self.assertIn("1 full windows", self.out.getvalue())
 
+    def test_gpu_windows(self):
+        timing = ("gpu_ms upload=0.001 render=14.000 copy=0.400\n"
+                  "gpu_ms upload=0.003 render=18.000 copy=0.300\n"
+                  "sets writes=1 hits=3\nsets writes=0 hits=6\n")
+        self.write(START + frames() + timing + END)
+        report.report(self.path, 3, 7)
+        self.assertIn("render 16.000  copy 0.350", self.out.getvalue())
+        self.assertIn("hits 9 (90.00%)", self.out.getvalue())
+
     def test_no_extrapolation(self):
         self.write(START + frames() + END)
         with self.assertRaisesRegex(ValueError, "does not cover"):

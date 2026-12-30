@@ -75,6 +75,15 @@ def report(path, start, end):
     if len(timings) == len(pts):
         numbers = [median(float(timings[i][j]) for i in selected) for j in range(4)]
         print("  median ms  game %.2f  record %.2f  submit/wait %.2f  present %.2f" % tuple(numbers))
+    gpu = re.findall(r"^gpu_ms upload=([\d.]+) render=([\d.]+) copy=([\d.]+)",log,re.M)
+    if gpu:
+        print("  whole run GPU median ms  upload %.3f  render %.3f  copy %.3f" %
+              tuple(median(float(row[i]) for row in gpu) for i in range(3)))
+    sets = re.findall(r"^sets writes=(\d+) hits=(\d+)",log,re.M)
+    if sets:
+        writes, hits = (sum(int(row[i]) for row in sets) for i in range(2))
+        if writes + hits:
+            print(f"  whole run descriptor writes {writes}, hits {hits} ({100*hits/(hits+writes):.2f}%)")
     return avg
 
 

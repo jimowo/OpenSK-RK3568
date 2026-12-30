@@ -1,6 +1,8 @@
 #include "pipeline.h"
+#include "options.h"
 #include "vs_scene.h"
 #include "vs_sun.h"
+#include "vs_block.h"
 #include "vs_skin_sun.h"
 #include "fs_sun.h"
 #include "fs_cut.h"
@@ -14,13 +16,14 @@
 #include "fs_sky.h"
 #include "fs_ui.h"
 
-enum { CACHE_SIZE = 4096 };
+enum { CACHE_SIZE = 8192 };
 typedef struct Set {
     VkImageView views[5];
     VkDescriptorSet descriptor;
     int clamp;
 } Set;
-static Set cache[CACHE_SIZE];
+static Set cache[FRAME_SLOTS][CACHE_SIZE];
+static u32 epoch[FRAME_SLOTS], allocated[FRAME_SLOTS], updates, hits;
 static VkDescriptorSetLayout layout[2];
 static VkDescriptorPool scene_pool, image_pool[FRAME_SLOTS];
 static VkDescriptorSet scene_set[FRAME_SLOTS], active_set;
@@ -212,6 +215,12 @@ void pipes_open(Buffer *scene, Buffer *bones) {
                 pipes[c][i][LIT_PLAIN] = create(c, i, LIT_PLAIN, vs[i], solid);
                 pipes[c][i][LIT_ALPHA_TEST] = create(c, i, LIT_ALPHA_TEST, vs[i], cut);
                 pipes[c][i][SUN_ALPHA_TEST] = create(c, i, SUN_ALPHA_TEST, cheap, cut);
+                if (i != OSK_VF_SKINNED) {
+                    VkShaderModule block = MODULE(vs_block);
+                    pipes[c][i][BLOCK] = create(c, i, BLOCK, block, solid);
+                    pipes[c][i][BLOCK_CUT] = create(c, i, BLOCK_CUT, block, cut);
+                    vkDestroyShaderModule(vk.device, block, NULL);
+                }
                 vkDestroyShaderModule(vk.device, cut, NULL);
                 vkDestroyShaderModule(vk.device, cheap, NULL);
                 vkDestroyShaderModule(vk.device, solid, NULL);
@@ -229,10 +238,22 @@ void pipes_viewport(int x, int y, int width, int height) {
 }
 void pipes_begin(void) {
     pipes_viewport(0, 0, WIDTH, HEIGHT);
-    VK_CALL(vkResetDescriptorPool(vk.device, image_pool[vk.slot], 0));
+    /* Only reset a slot after its last submission has retired. Destroyed
+     * views invalidate both slots even if Vulkan recycles a numeric handle. */
+    const u32 k = vk.slot;
+    if (optimization_stage() < 4 || epoch[k] != vk.view_epoch || allocated[k] >= CACHE_SIZE / 2) {
+        VK_CALL(vkResetDescriptorPool(vk.device, image_pool[k], 0));
+        memset(cache[k], 0, sizeof cache[k]);
+        epoch[k] = vk.view_epoch;
+        allocated[k] = 0;
+    }
+    if (!(vk.frame % 120)) {
+        fprintf(stderr, "sets writes=%u hits=%u\n", updates, hits);
+        updates = hits = 0;
+    }
     active_pipe = VK_NULL_HANDLE;
     active_set = VK_NULL_HANDLE;
-    memset(cache, 0, sizeof cache);
+
     vkCmdBindDescriptorSets(vk.cmd[1], VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0, 1, &scene_set[vk.slot], 0,
                             NULL);
 }
@@ -255,8 +276,10 @@ void pipes_textures(VkImageView views[5], int clamp) {
     for (int i = 0; i < 5; i++)
         hash = (hash * 31u) ^ (u32)((uintptr_t)views[i] >> 4);
     for (u32 n = 0; n < CACHE_SIZE; n++) {
-        Set *s = cache + ((hash + n) % CACHE_SIZE);
+        Set *s = cache[vk.slot] + ((hash + n) % CACHE_SIZE);
         if (!s->descriptor) {
+            allocated[vk.slot]++;
+            updates++;
             s->descriptor = make_set(image_pool[vk.slot], layout[1]);
             memcpy(s->views, views, sizeof s->views);
             s->clamp = clamp;
@@ -271,6 +294,8 @@ void pipes_textures(VkImageView views[5], int clamp) {
             vkUpdateDescriptorSets(vk.device, 1, &w, 0, NULL);
         } else if (s->clamp != clamp || memcmp(s->views, views, sizeof s->views))
             continue;
+        else
+            hits++;
         if (active_set != s->descriptor) {
             vkCmdBindDescriptorSets(vk.cmd[1], VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 1, 1, &s->descriptor,
                                     0, NULL);

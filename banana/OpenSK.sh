@@ -93,8 +93,11 @@ if [ "$#" -eq 0 ] && [ -f "$profile" ]; then
     export OSK_MODE=intro OSK_TEST=1 OSK_SECONDS=267 OSK_CAPTURE=0
     export OSK_SERIAL=0 OSK_REFERENCE=0 OSK_VERIFY=0
     case "$mode" in
-        stage[0123]) export OSK_STAGE=${mode#stage} ;;
-        check[123]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
+        material4) export OSK_STAGE=4 OSK_MATERIAL_ORDER=1 ;;
+        fixed4) export OSK_STAGE=4 OSK_FIXED_COST=1 ;;
+        profile4) export OSK_STAGE=4 OSK_PROFILE_GPU=1 ;;
+        stage[01234]) export OSK_STAGE=${mode#stage} ;;
+        check[1234]) export OSK_STAGE=${mode#check} OSK_SERIAL=1 OSK_VERIFY=1 ;;
         rgba) export OSK_STAGE=3 OSK_NO_ASTC=1 ;;
         far) export OSK_STAGE=3 OSK_FULL_DISTANCE=1 ;;
         serial) export OSK_STAGE=0 OSK_SERIAL=1 ;;

@@ -29,11 +29,36 @@ static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
 static float pressure;
+static int ordering, predictive;
+static float correction, predicted, avg_prediction;
+static unsigned predictions;
+void render_predict(u32 count) {
+    if (!predictive || !stats.draws || !count)
+        return;
+    /* Previous submitted geometry plus current list size. Use bounded
+     * feedback because the cart regression is only a prior for other areas. */
+    float estimate =
+        6.276f + .00632f * count + .00142f * stats.draws + .01143f * stats.skinned + .00001077f * stats.triangles;
+    predicted = estimate + correction;
+    avg_prediction += estimate;
+    predictions++;
+    float target = fminf(1.f, fmaxf(0.f, (predicted - 14.f) / 4.f));
+    pressure += fminf(.08f, fmaxf(-.012f, target - pressure));
+}
 float render_budget(double work_ms) {
     /* Revise the allowed error once per reporting interval. Presentation
      * may wait for vblank even with headroom, so exclude that delay. */
     if (stage < 3)
         return 0;
+    if (predictive && predictions) {
+        float err = (float)work_ms - avg_prediction / predictions;
+        correction = .65f * correction + .35f * fminf(4, fmaxf(-4, err));
+        predictions = 0;
+        avg_prediction = 0;
+        fprintf(stderr, "cost predicted=%.2f offset=%.2f blocks=%u subsets=%u ordered=%u\n", predicted, correction,
+                stats.blocks, stats.subsets, stats.ordered);
+        return pressure;
+    }
     if (work_ms > 17.2)
         pressure = fminf(1, pressure + fminf(.32f, (work_ms - 16.67) * .07));
     if (work_ms < 15.7)
@@ -64,6 +89,8 @@ VkImageView blank(void) {
 void render_open(void) {
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
+    predictive = stage >= 4 && !option_on("OSK_FIXED_COST");
+    ordering = stage >= 4 && !option_on("OSK_MATERIAL_ORDER");
     fprintf(stderr, "render stage=%d\n", stage);
     vk_open();
     if (stage >= 3 && vk.astc && !option_on("OSK_NO_ASTC"))
@@ -257,14 +284,16 @@ static u32 unorm8(float x) {
  *
  * Reuse the Vita renderer's per-draw light test: outside the lamp radius the
  * quadratic falloff is zero, so we can omit the four-light vertex shader. */
-enum { FULL_SHADER, NO_LAMPS, OFFSCREEN };
+enum { FULL_SHADER = 15, NO_LAMPS = 0, OFFSCREEN = -1 };
+static int light_set(int mask) {
+    return stage >= 4 ? mask & 15 : mask ? FULL_SHADER : NO_LAMPS;
+}
 static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshHeader *m, const OskSubmesh *sub,
                     const OskMaterial *mat, u32 synth) {
     if (reference || synth || mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER))
         return FULL_SHADER;
     if (m->vertex_format == OSK_VF_SKINNED) {
-        return osk_actor_pl_sphere_mask(m->sphere, it->world, v->point_lights, v->point_light_count) ? FULL_SHADER
-                                                                                                     : NO_LAMPS;
+        return light_set(osk_actor_pl_sphere_mask(m->sphere, it->world, v->point_lights, v->point_light_count));
     }
     if (!(sub->sphere[3] > 0) || (sub->flags & (OSK_SUBMESH_ANIMATED | OSK_SUBMESH_BILLBOARD)))
         return FULL_SHADER;
@@ -279,7 +308,7 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
             x * x + y * y + z * z > 3200.f * 3200.f) {
             float proj = HEIGHT * .5f * fabsf(v->proj[5]);
             float size = m->sphere[3] * osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
-            if (size < pressure * 10.f)
+            if (size < pressure * (predictive ? 18.f : 10.f))
                 return OFFSCREEN;
         }
         for (int i = 0; i < 2; ++i) {
@@ -288,13 +317,14 @@ static int classify(const OskFrameView *v, const OskDrawItem *it, const OskMeshH
                 return OFFSCREEN;
         }
     }
+    int mask = 0;
     for (u32 i = 0; i < 4 && i < v->point_light_count; i++) {
         const float *l = v->point_lights[i];
         float dx = c[0] - l[0], dy = c[1] - l[1], dz = c[2] - l[2], range = r + fmaxf(1, fabsf(l[3]));
         if (dx * dx + dy * dy + dz * dz <= range * range)
-            return FULL_SHADER;
+            mask |= 1 << i;
     }
-    return NO_LAMPS;
+    return light_set(mask);
 }
 static int mirrored(const float *w) {
     return w && w[0] * (w[5] * w[10] - w[6] * w[9]) - w[1] * (w[4] * w[10] - w[6] * w[8]) +
@@ -323,7 +353,7 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
         if (it->lod && !v->world_map && !v->local_map)
             threshold = .75f * OSK_LODBLK_PX;
         else if (!it->lod && !actor && radius < 120.f)
-            threshold += 6.f * pressure * fminf(1.f, (120.f - radius) / 65.f);
+            threshold += (predictive ? 8.f : 6.f) * pressure * fminf(1.f, (120.f - radius) / 65.f);
     }
     u32 lv = osk_meshlod_select_cached(&history, it->world, it->mesh, t->error, t->level_count, k, threshold);
     if (actor && h >= 110 && lv > 1)
@@ -451,7 +481,11 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         copy3(pc.bias, m->pos_bias, mat->alpha);
         memcpy(pc.uv, mat->uv_scale, 8);
         memcpy(pc.uv + 2, mat->uv_offset, 8);
-        pc.flags[0] = mat->flags;
+        /* The scene shader uses the lower 27 material bits. Pack a
+         * conservative per-item skip mask in the remaining push space. */
+        pc.flags[0] = (mat->flags & 0x07ffffffu) | (stage >= 4 ? (u32)(15 ^ lighting) << 27 : 0);
+        if (lighting > 0 && lighting < 15)
+            stats.subsets++;
         if (m->vertex_format == OSK_VF_SKINNED)
             pc.flags[1] = palette(p, m, it, pc.model);
         pc.flags[2] = stage >= 3 && type == OSK_VF_SKINNED && pc.flags[1] ? 65 : synth;
@@ -517,7 +551,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if (stage >= 3 && !reference && !synth && !blend && pc.flags[2] != 64 &&
             !(mat->flags & (OSK_MAT_EFFECT | OSK_MAT_WATER | OSK_MAT_GLOW)) &&
             (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM || type == OSK_VF_SKINNED)) {
-            if (lighting == FULL_SHADER)
+            if (lighting != NO_LAMPS)
                 mode = cut ? LIT_ALPHA_TEST : LIT_PLAIN;
             else if (cut)
                 mode = SUN_ALPHA_TEST;
@@ -561,6 +595,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 stats.batched++;
                 (*at)++;
             }
+        }
+        if (stage >= 4 && !reference && !synth && instances == 1 && type != OSK_VF_SKINNED &&
+            (mode == SUN || mode == SUN_ALPHA_TEST) && !(mat->flags & OSK_MAT_EFFECT_FALLOFF) &&
+            draw_block(&pc, v->sun_dir)) {
+            mode = mode == SUN ? BLOCK : BLOCK_CUT;
+            stats.blocks++;
         }
         stats.back += back;
         pipes_geometry(type, mode, back);
@@ -608,7 +648,15 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
         if (j >= fp && j - fp < fp_count)
             continue;
         order[0][n] = j;
-        keys[0][n++] = list->items[j].sort_key;
+        u64 key = list->items[j].sort_key;
+        /* Coarse front-to-back depth bins for cutouts. Preserve shader,
+         * material and full depth order within each bin. Never move blends. */
+        if (ordering && !reference && list->items[j].pass == OSK_PASS_ALPHA_TEST &&
+            (key >> 60) == OSK_PASS_ALPHA_TEST) {
+            key = cutout_key(key);
+            stats.ordered++;
+        }
+        keys[0][n++] = key;
     }
     int side = n ? osk_sort_keys(keys[0], keys[1], order[0], order[1], n) : 0;
     for (u32 j = 0; j < n; j++)
