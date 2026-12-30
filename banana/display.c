@@ -91,7 +91,25 @@ int display_open(void) {
         activate(&bottom);
     return 1;
 }
+/* Store timestamps in memory; writing logs in the callback distorts pacing. */
+static struct {
+    unsigned seq;
+    int64_t us;
+} events[20000];
+static unsigned event_count;
+static int64_t origin;
+void display_track(double start) {
+    uint64_t mono = 0;
+    if (fd < 0 || drmGetCap(fd, DRM_CAP_TIMESTAMP_MONOTONIC, &mono) || !mono)
+        return;
+    origin = (int64_t)(start * 1e6);
+    event_count = 0;
+}
 static void flip(int d, unsigned seq, unsigned s, unsigned us, void *ctx) {
+    if (origin && event_count < sizeof events / sizeof events[0]) {
+        events[event_count].seq = seq;
+        events[event_count++].us = (int64_t)s * 1000000 + us - origin;
+    }
     *(int *)ctx = 1;
 }
 int display_prime(int index, uint32_t *size) {
@@ -176,6 +194,13 @@ void display_close(void) {
     if (fd < 0)
         return;
     wait_flip();
+    if (origin && top.old) {
+        const drmModeModeInfo *m = &top.old->mode;
+        fprintf(stderr, "scan events=%u clock=%u htotal=%u vtotal=%u\n", event_count, m->clock, m->htotal, m->vtotal);
+        for (unsigned i = 0; i < event_count; i++)
+            fprintf(stderr, "flip %u %lld\n", events[i].seq, (long long)events[i].us);
+        origin = 0;
+    }
     panel_close(&bottom);
     panel_close(&top);
     close(fd);

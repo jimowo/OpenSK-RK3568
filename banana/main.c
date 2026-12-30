@@ -148,6 +148,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",
             mode ? mode : (graphics ? "title" : "river"), serial, shot, !cfg.no_audio, option_on("OSK_TEST"),
             option_on("OSK_REFERENCE"), verify);
+    if (graphics && !serial && option_on("OSK_FLIPS"))
+        display_track(start);
     double last = now(), printed = last;
     u32 old_frames = 0;
     error = 0;

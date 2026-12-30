@@ -21,7 +21,7 @@ typedef struct Geometry {
 } Geometry;
 typedef struct Resident {
     struct Resident *next;
-    int texture;
+    int texture, compressed, sampled;
     union {
         Geometry mesh;
         Image image;
@@ -31,7 +31,7 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
-static int audit, seven, omit;
+static int audit, seven, omit, inspect;
 static u32 bins[6][3], hints;
 
 static int shader_mask, actor_fix, reorder, reuse, short_skin;
@@ -111,6 +111,7 @@ VkImageView blank(void) {
 }
 
 void render_open(void) {
+    inspect = option_on("OSK_INSPECT");
     seven = option_on("OSK_SEVEN");
     reference = option_on("OSK_REFERENCE");
     stage = optimization_stage();
@@ -222,6 +223,7 @@ static VkImageView tex(u32 h) {
                 astc.bytes += vk.written - start;
             }
             im->texture = 1;
+            im->compressed = compressed;
             p->resident = im;
             stats.textures++;
             return im->image.view;
@@ -622,6 +624,20 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             if (!bind->env)
                 return 0;
             views[1] = tex(bind->env);
+        }
+        if (inspect && (w_cloud_matrix(it->world) || (mat->flags & OSK_MAT_AT_SOLID))) {
+            Payload *d = payload(bind->diffuse), *e = bind->env ? payload(bind->env) : NULL;
+            Resident *dr = d ? d->resident : NULL, *er = e ? e->resident : NULL;
+            if (dr && !dr->sampled) {
+                dr->sampled = 1;
+                const OskTextureHeader *a = (const void *)d->data, *b = er ? (const void *)e->data : a;
+                fprintf(stderr,
+                        "inspect cloud=%d flags=%x alpha=%g uv=%g,%g,%g,%g clamp=%u tex=%ux%u/%u/%u/%d "
+                        "pal=%ux%u/%u/%u/%d\n",
+                        w_cloud_matrix(it->world), mat->flags, pc.bias[3], pc.uv[0], pc.uv[1], pc.uv[2], pc.uv[3],
+                        mat->clamp_mode, a->width, a->height, a->format, a->mip_count, dr->compressed, b->width,
+                        b->height, b->format, b->mip_count, er ? er->compressed : -1);
+            }
         }
         if (it->lod && it->lod_cell_mask && p->cells && !shader_mask) {
             u32 skipped = 0;
