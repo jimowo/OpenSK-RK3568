@@ -14,6 +14,28 @@ zh-hans 分支沿用上游 Chinese 资源转换和 letters.osk。设备端 data/
 
 本次 RGDS 部署在 opensk-banana/data，保留 data-en 英文目录。需要切回英文时先退出游戏，确认启动锁及 GPU 锁不存在，将 data 改名至未占用的备份目录，再将 data-en 改名为 data，运行 sh launch.sh --check 验证。不要混用两版的资源清单、字库或菜单文件，勿覆盖 saves。
 
+### 用本地 ANK 补丁更新简中资源
+
+`banana/ank.py` 只读入传奇版 Skyrim 和 Update 的英文表、已有简中回退表及自行解压的 ANK v1.9.4 文本。按英文表的 ID 和已有界面键合并，优先使用含汉字且常用占位符匹配的 ANK 译文。缺失或不匹配时沿用旧译。保留原界面的附加字库键。相同 ID 不能保证跨版本语义完全一致，仍需游戏内抽查。
+
+以下 PowerShell 示例在仓库根目录运行。使用 Python 3.9+，先准备自己的游戏 Data 目录、含 Strings 和 Interface 的回退目录以及转换工具。将补丁的 Data 目录解压到 local/ank194/Data。输出目录必须尚不存在。示例复制 BSA 和 ESM，需要预留足够空间。
+
+```powershell
+$game = Read-Host '传奇版 Data 路径'
+$bin = Read-Host 'OpenSK 转换器 bin 路径'
+$inputDir = 'local/ank-input'
+python banana/ank.py merge --game $game --fallback local/zh-input --ank local/ank194/Data --output $inputDir
+if ($LASTEXITCODE) { throw 'merge failed' }
+Get-ChildItem -LiteralPath $game -File | Where-Object { $_.Name -match '^(Skyrim|Update)( - .+)?\.(bsa|esm)$' } | Copy-Item -Destination $inputDir
+python scripts/convert_all.py --data $inputDir --bin $bin --lang Chinese --out local/ank-data
+if ($LASTEXITCODE) { throw 'conversion failed' }
+python banana/ank.py audit $inputDir local/ank-data/letters.osk
+if ($LASTEXITCODE) { throw 'glyph check failed' }
+Set-Content local/ank-data/zh-Hans zh-Hans -Encoding ascii
+```
+
+全量转换会重建字库。若复用完整转换目录的独立副本，可追加 `--only records,questai,chargen,world2,ui --redo records,questai,chargen,world2,ui`。空目录缺少模型与纹理索引，不能直接做增量转换。部署时保留 zh-Hans 标记并用启动脚本检查清单。字库检查只核对码点和常见异常字符，需另行检查任务正文换行、物品分类末行和页脚按键位置。
+
 ## 在设备上玩
 
 从 BananaOS 的 Ports 中选 **OpenSK**。正常启动进入主菜单。新游戏开场有一段脚本控制的黑屏和缓慢淡入。上屏显示游戏，下屏使用本机 HUD 字体、银灰线框和金色选中标记。按下触摸键会短暂亮起，实体键名称短暂显示在右上角。

@@ -429,10 +429,15 @@ static void emit(void *user, const SwfQuad *q) {
         }
         /* Keep glyphs close to square without moving their baselines apart. */
         const float cy = (q->y[0] + q->y[2]) * .5f;
+        /* The inventory category rail ends at x=160. Keep the selected
+         * row at y=290 and fit the fading rows above the footer. */
+        const float row_y = screen == OSK_UI_INVENTORY && q->img <= SWF_LETTERS &&
+                            (cy < 500.f || cy > 514.f) && q->x[0] < 160.f && q->x[2] < 160.f
+                                ? 290.f + (cy - 290.f) * .71f : cy;
         const float glyph_y = q->img <= SWF_LETTERS && sy > sx * 1.08f ? sx * 1.08f : sy;
         for (int j = 0; j < 4; j++) {
             panel.x[j] = ax + (q->x[j] - ax) * sx;
-            panel.y[j] = ay + (cy - ay) * sy + (q->y[j] - cy) * glyph_y;
+            panel.y[j] = ay + (row_y - ay) * sy + (q->y[j] - cy) * glyph_y;
         }
         q = &panel;
     }
