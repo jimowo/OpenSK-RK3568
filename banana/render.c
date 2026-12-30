@@ -28,6 +28,18 @@ static Resident *retired[FRAME_SLOTS];
 static u32 dim(u32 x, u32 mip);
 #include "astc_cache.h"
 static int stage;
+static int audit;
+static struct {
+    u32 empty, equal, large, original, smaller, weights[5], bone_bytes, duplicate, n, rejected[3];
+    struct {
+        u32 draws, instances, indices, peak, mesh, material;
+    } bucket[7];
+    struct {
+        const float *ptr;
+        u32 n;
+        float model[12];
+    } bones[1024];
+} ga;
 static float pressure;
 static int ordering, predictive;
 static float correction, predicted, avg_prediction;
@@ -259,6 +271,20 @@ static u32 palette(const Payload *p, const OskMeshHeader *m, const OskDrawItem *
     u32 n = ss[it->submesh].palette_count;
     if (n > OSK_SKIN_MAX_PALETTE || !n || bone_tail + n * 48 > bones[vk.slot].size)
         return 0;
+    if (audit) {
+        ga.bone_bytes += n * 48;
+        for (u32 i = 0; i < ga.n; i++)
+            if (ga.bones[i].n == n && !memcmp(ga.bones[i].model, model, 48) &&
+                !memcmp(it->bones, ga.bones[i].ptr, n * 48)) {
+                ga.duplicate++;
+                break;
+            }
+        if (ga.n < 1024) {
+            ga.bones[ga.n].ptr = it->bones;
+            ga.bones[ga.n].n = n;
+            memcpy(ga.bones[ga.n++].model, model, 48);
+        }
+    }
     u32 slot = bone_tail / 16 + 1;
     float *dst = (float *)(bones[vk.slot].map + bone_tail);
     if (stage >= 3) {
@@ -359,6 +385,19 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
     if (!lv)
         return 0;
     OskMeshLodRange r = osk_meshlod_ranges(t)[(lv - 1) * m->submesh_count + it->submesh];
+    if (audit && actor) {
+        const OskSubmesh *sm = (const void *)(p->data + m->submesh_offset);
+        if (!r.index_count)
+            ga.empty++;
+        else if (r.index_count > *count)
+            ga.large++;
+        else if (r.index_count < *count)
+            ga.smaller++;
+        else if (r.index_first != sm[it->submesh].index_first)
+            ga.equal++;
+        else
+            ga.original++;
+    }
     if (!r.index_count || r.index_count >= *count || r.index_count % 3 ||
         (u64)m->index_offset + 2ull * ((u64)r.index_first + r.index_count) > p->bytes)
         return 0;
@@ -390,6 +429,7 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
     VkDeviceSize offsets[2] = {0};
     VkImageView views[5] = {white.view, white.view, white.view, white.view, white.view};
     VkBuffer streams_buf[2] = {geometry.buffer, geometry.buffer}, index_buf = geometry.buffer;
+    u32 group = 6, material = 0;
     u32 io, count, streams = 1, clamp = 0, instances = 1;
     OskMeshLodRange runs[16];
     u32 nr = 0;
@@ -541,6 +581,12 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             pc.extra[2] = c ? c->inv_cell : 1.f / 4096.f;
         }
         clamp = !!mat->clamp_mode;
+        group = it->lod                  ? 5
+                : type == OSK_VF_SKINNED ? 4
+                : blend                  ? (mat->flags & (OSK_MAT_PALETTE_ALPHA | OSK_MAT_PALETTE_COLOR) ? 2 : 3)
+                : cut                    ? 1
+                                         : 0;
+        material = sub->material;
         int mode = blend ? (mat->blend_dst == 0 ? ADD : ALPHA) : SOLID;
         if (!blend && lighting == NO_LAMPS) {
             mode = (cut || pc.flags[2] == 64 || (mat->flags & OSK_MAT_GLOW)) ? SUN_CUT : SUN;
@@ -594,10 +640,16 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             Buffer *buf = &bones[vk.slot];
             while (*at + 1 < n && bone_tail + 96 <= buf->size) {
                 const OskDrawItem *next = items + order[*at + 1];
+                if (audit)
+                    ga.rejected[0]++;
                 if (next->mesh != it->mesh || next->submesh != it->submesh || next->pass != it->pass || next->lod ||
                     (mode >= BLEND_PALETTE && memcmp(next->tint, it->tint, sizeof it->tint)) || !next->world ||
                     mirrored(it->world) != mirrored(next->world) || classify(v, next, m, sub, mat, synth) != lighting)
                     break;
+                if (audit) {
+                    ga.rejected[0]--;
+                    ga.rejected[1]++;
+                }
                 u32 off = base + m->index_offset, num = sub->index_count;
                 RenderStats prev = stats;
                 reduce_mesh(v, next, p, m, mat, &off, &num);
@@ -606,6 +658,10 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 if (off != io || num != count) {
                     stats = prev;
                     break;
+                }
+                if (audit) {
+                    ga.rejected[1]--;
+                    ga.rejected[2]++;
                 }
                 if (instances == 1) {
                     pc.flags[1] = bone_tail / 16 + 1;
@@ -646,6 +702,27 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         nr = 1;
     }
     for (u32 i = 0; i < nr; ++i) {
+        if (audit) {
+            u32 indices = runs[i].index_count * instances;
+            ga.bucket[group].draws++;
+            ga.bucket[group].instances += instances;
+            ga.bucket[group].indices += indices;
+            if (indices > ga.bucket[group].peak) {
+                ga.bucket[group].peak = indices;
+                ga.bucket[group].mesh = it->mesh;
+                ga.bucket[group].material = material;
+            }
+            if (group == 4) {
+                const u16 *idx = (const void *)(p->data + (io - base));
+                for (u32 z = 0; z < indices; z++) {
+                    u64 at = offsets[0] - base + (u64)idx[z] * m->vertex_stride + 28;
+                    if (at + 4 <= p->bytes) {
+                        const u8 *w = p->data + at;
+                        ga.weights[(w[0] != 0) + (w[1] != 0) + (w[2] != 0) + (w[3] != 0)]++;
+                    }
+                }
+            }
+        }
         vkCmdDrawIndexed(vk.cmd[1], runs[i].index_count, instances, runs[i].index_first, 0, 0);
         u32 category = m->magic == OSK_TERRAIN_MAGIC ? 0 : it->lod ? 1 : m->vertex_format == OSK_VF_SKINNED ? 2 : 3;
         stats.category[category] += instances * runs[i].index_count / 3;
@@ -768,6 +845,9 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
     for (int round = -2; round < MATRIX_COUNT; round++) {
         for (int j = 0; j < MATRIX_COUNT; j++) {
             matrix_mode = (j * 7 + round + MATRIX_COUNT) % MATRIX_COUNT;
+            audit = matrix_mode == BASELINE && round == 0;
+            if (audit)
+                memset(&ga, 0, sizeof ga);
             history = frozen;
             render_start();
             if (matrix_mode == HALF_VIEW)
@@ -777,6 +857,19 @@ void render_matrix(const OskAppFrame *f, u32 pose) {
             if (!render_wait() || !(vk.pass_ms > 0)) {
                 fprintf(stderr, "matrix missing GPU timestamp\n");
                 exit(4);
+            }
+            if (audit) {
+                fprintf(stderr,
+                        "geometry pose=%u view=%.5f,%.5f,%.5f empty=%u equal=%u large=%u base=%u smaller=%u bytes=%u "
+                        "duplicate=%u palettes=%u weights=%u,%u,%u,%u,%u breaks=%u,%u merged=%u\n",
+                        pose, f->view.view[8], f->view.view[9], f->view.view[10], ga.empty, ga.equal, ga.large,
+                        ga.original, ga.smaller, ga.bone_bytes, ga.duplicate, ga.n, ga.weights[0], ga.weights[1],
+                        ga.weights[2], ga.weights[3], ga.weights[4], ga.rejected[0], ga.rejected[1], ga.rejected[2]);
+                for (int g = 0; g < 7; g++)
+                    fprintf(stderr, "bucket pose=%u group=%d draws=%u instances=%u indices=%u peak=%u id=%u/%u\n", pose,
+                            g, ga.bucket[g].draws, ga.bucket[g].instances, ga.bucket[g].indices, ga.bucket[g].peak,
+                            ga.bucket[g].mesh, ga.bucket[g].material);
+                audit = 0;
             }
             if (round >= 0)
                 fprintf(stderr, "matrix pose=%u round=%d mode=%s gpu=%.5f draws=%u tris=%u misses=%u\n", pose, round,
