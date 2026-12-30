@@ -4,7 +4,7 @@
 #include <osk/skin.h>
 
 typedef struct Payload {
-    u32 bytes, first_mip, valid_rows, face_mesh;
+    u32 bytes, first_mip, valid_rows;
     OskMaterialTextures *materials;
     OskMeshCellRange *cells;
     OskGpuTexture (*layers)[5];

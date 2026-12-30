@@ -5,6 +5,7 @@
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_meshlod.h"
 #include "world/cull.h"
+#include "world/world.h"
 #include "pipeline.h"
 #include "texture.h"
 #include "gfx/gfx_alloc.h"
@@ -399,8 +400,7 @@ static u32 reduce_mesh(const OskFrameView *v, const OskDrawItem *it, const Paylo
                       : osk_meshlod_k(it->world, m->sphere, v->cam_pos, proj);
     int actor = m->vertex_format == OSK_VF_SKINNED;
     float h = 128.f * k;
-    if (actor && actor_fix && h > 45 && p->face_mesh)
-        return 0;
+    /* Merged actor ranges share a material. Protect only that material group. */
     if (actor && (h > 200 || (h > 45 && (mat->shader_class == OSK_SHADER_SKIN || mat->shader_class == OSK_SHADER_EYE))))
         return 0;
     float threshold = actor ? 2.f : it->lod ? 3.f : 2.f;
@@ -793,6 +793,7 @@ void render_start(void) {
     }
     overlay_begin();
 }
+static const u8 *probe_hidden;
 void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp_count) {
     if (reuse)
         memset(prior_bones, 0, sizeof prior_bones);
@@ -807,6 +808,8 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
     u32 n = 0;
     for (u32 j = 0; j < list->count && j < OSK_SORT_MAX; j++) {
         if (j >= fp && j - fp < fp_count)
+            continue;
+        if (probe_hidden && probe_hidden[j])
             continue;
         order[0][n] = j;
         u64 key = list->items[j].sort_key;
@@ -902,15 +905,33 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
     saved = history;
     const int old_actor = actor_fix, old_order = reorder, old_reuse = reuse, old_skin = short_skin;
     const float old_px = distant_px;
+    int probe = option_on("OSK_OCC_PROBE");
+    u8 hidden[OSK_SORT_MAX] = {0};
+    if (probe) {
+        const f32 *const *world;
+        const u32 *mesh;
+        u32 n = osk_world_occ_debug(&world, &mesh), matched = 0;
+        for (u32 j = 0; j < f->draws.count && j < OSK_SORT_MAX; j++) {
+            const OskDrawItem *item = f->draws.items + j;
+            for (u32 i = 0; i < n; i++)
+                if (world[i] == item->world && mesh[i] == item->mesh && !item->bones && !item->lod) {
+                    hidden[j] = 1;
+                    matched++;
+                    break;
+                }
+        }
+        fprintf(stderr, "probe pose=%u candidates=%u matched=%u\n", pose, n, matched);
+    }
     fprintf(stderr, "trial-view pose=%u pos=%.1f,%.1f,%.1f dir=%.5f,%.5f,%.5f pressure=%.3f\n", pose, f->player_pos[0],
             f->player_pos[1], f->player_pos[2], f->view.view[8], f->view.view[9], f->view.view[10], pressure);
     for (int r = -2; r < 16; r++)
         for (int j = 0; j < 8; j++) {
             int k = (r + j * 3 + 8) % 8;
-            actor_fix = k == 1 || k == 7;
-            reorder = k == 2 || k == 7;
-            reuse = k == 3 || k == 7;
-            short_skin = k == 4 || k == 7;
+            probe_hidden = probe && k == 7 ? hidden : NULL;
+            actor_fix = k == 1 || (!probe && k == 7);
+            reorder = k == 2 || (!probe && k == 7);
+            reuse = k == 3 || (!probe && k == 7);
+            short_skin = k == 4 || (!probe && k == 7);
             distant_px = k == 5 ? 21 : k == 6 ? 24 : 18;
             history = saved;
             double start = clock_ms();
@@ -932,10 +953,11 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
             fprintf(stderr,
                     "trial pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u skin=%u bytes=%u reuse=%u "
                     "miss=%u pixels=%u\n",
-                    pose, r, label[k], vk.pass_ms, cpu, stats.draws, stats.triangles, stats.skinned, uploaded, reused,
-                    stats.misses, changed);
+                    pose, r, probe_hidden ? "occ" : label[k], vk.pass_ms, cpu, stats.draws, stats.triangles,
+                    stats.skinned, uploaded, reused, stats.misses, changed);
         }
     history = saved;
+    probe_hidden = NULL;
     actor_fix = old_actor;
     reorder = old_order;
     reuse = old_reuse;

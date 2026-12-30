@@ -101,14 +101,8 @@ static u32 mesh(void *u, void *cookie, const OskMaterialTextures *bindings) {
     const OskResMeshIoHint *hint = osk_res_mesh_io_hint();
     const OskMeshLodTable *lt = osk_meshlod_table(m, p->bytes);
     u32 levels = 1 + (lt ? lt->level_count : 0);
-    p->valid_rows = p->face_mesh = 0;
+    p->valid_rows = 0;
     if (lt && m->vertex_format == OSK_VF_SKINNED && m->reserved[1] >= sizeof(OskActorLodHeader)) {
-        const OskMaterial *mat = (const void *)(p->data + m->material_offset);
-        for (u32 j = 0; j < m->submesh_count; j++) {
-            u32 type = mat[s[j].material].shader_class;
-            if (type == OSK_SHADER_SKIN || type == OSK_SHADER_EYE)
-                p->face_mesh = 1;
-        }
         u32 off = m->reserved[1] - sizeof(OskActorLodHeader);
         const OskActorLodHeader *a = (const void *)(p->data + off);
         u64 begin = (u64)off + a->index_offset;

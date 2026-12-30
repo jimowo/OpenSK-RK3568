@@ -95,6 +95,7 @@ int main(int argc, char **argv) {
     }
     OskAppConfig cfg;
     osk_app_default_config(&cfg);
+    cfg.occlusion_measure = option_on("OSK_OCC_PROBE");
     cfg.data_root = osk_data_root();
     int graphics = !option_on("OSK_HEADLESS");
     if (!graphics && !limit && !seconds)
