@@ -1,5 +1,5 @@
 import unittest
-from seven import pace, matrix, POSES, MODES
+from seven import pace, matrix, trials, POSES, MODES
 from contextlib import redirect_stdout
 from io import StringIO
 
@@ -15,6 +15,19 @@ class Seven(unittest.TestCase):
                      log.replace("2 50000", "3 50000")):
             with self.assertRaises(ValueError):
                 pace(data, 0, .05)
+
+    def test_variants(self):
+        for names in ("base box rigid depth combo repeat", "base box hint query both repeat"):
+            log = "".join(f"test7 pose={p} round={r} mode={m} gpu=13.5 cpu=4.0 draws=620 tris=245207 "
+                          "miss=0 pixels=0 rejected=55 hints=0 compressed=0 used=0 tail=71 answered=0 hidden=0\n"
+                          for p in POSES for r in range(12) for m in names.split())
+            out = StringIO()
+            with redirect_stdout(out):
+                trials(log)
+            self.assertEqual(len(out.getvalue().splitlines()), 25)
+            for bad in (log[1:], log+log, log.replace("miss=0", "miss=2", 1)):
+                with self.assertRaises(ValueError):
+                    trials(bad)
 
     def test_matrix(self):
         log = "".join(f"seven pose={p} round={r} mode={m} gpu=14.1 cpu=3.2 draws=640 tris=230000 miss=0\n"
