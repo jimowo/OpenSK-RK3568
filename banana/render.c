@@ -832,6 +832,14 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
                 (*at)++;
             }
         }
+        /* draw_block folds scale and bias into pc.model. Test the original
+         * camera-relative transform before that fold, exactly once. */
+        if (section8 && p->sections && !nr && instances == 1 && it->world && !it->lod && !it->bones && !synth &&
+            !blend && !v->local_map && !v->world_map && at && narrow &&
+            !(sub->flags & (OSK_SUBMESH_BILLBOARD | OSK_SUBMESH_ANIMATED)) &&
+            !(mat->flags & (OSK_MAT_TREE_ANIM | OSK_MAT_WATER | OSK_MAT_EFFECT | OSK_MAT_SHADER_ANIM)) &&
+            split8(p->sections, lodlevel, it->submesh, pc.model, m, count, runs, &nr))
+            return 1;
         if (stage >= 4 && !reference && !synth && instances == 1 && type != OSK_VF_SKINNED &&
             (mode == SUN || mode == SUN_ALPHA_TEST) && !(mat->flags & OSK_MAT_EFFECT_FALLOFF) &&
             draw_block(&pc, v->sun_dir)) {
@@ -843,12 +851,6 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
         if ((matrix_mode == NO_BLEND && blend) || (matrix_mode == NO_ACTORS && type == OSK_VF_SKINNED) ||
             (matrix_mode == NO_STATICS && !synth && !it->lod && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM)) ||
             (matrix_mode == NO_LOD && it->lod))
-            return 1;
-        if (section8 && p->sections && !nr && instances == 1 && it->world && !it->lod && !it->bones && !synth &&
-            !blend && !v->local_map && !v->world_map && at && narrow &&
-            !(sub->flags & (OSK_SUBMESH_BILLBOARD | OSK_SUBMESH_ANIMATED)) &&
-            !(mat->flags & (OSK_MAT_TREE_ANIM | OSK_MAT_WATER | OSK_MAT_EFFECT | OSK_MAT_SHADER_ANIM)) &&
-            split8(p->sections, lodlevel, it->submesh, pc.model, m, count, runs, &nr))
             return 1;
         if (trace8 || eight) {
             int kind = it->lod                                  ? E_LOD
