@@ -150,7 +150,12 @@ int main(int argc, char **argv) {
     u32 verify_interval = optimization_stage() == 7 ? 23 : 120;
     int matrix =
         (option_on("OSK_MATRIX") || option_on("OSK_TRIAL6") || option_on("OSK_TRIAL7")) && option_on("OSK_TEST");
-    const u32 poses[] = {64, 159, (option_on("OSK_SEVEN") || option_on("OSK_TRIAL7")) ? 168 : 231, 231};
+    static const u32 poses8[] = {64, 159, 165, 167, 169, 231}, poses7[] = {64, 159, 168, 231},
+                     poses6[] = {64, 159, 231};
+    const u32 *poses = option_on("OSK_EIGHT")                                ? poses8
+                       : (option_on("OSK_SEVEN") || option_on("OSK_TRIAL7")) ? poses7
+                                                                             : poses6;
+    unsigned pose_count = poses == poses8 ? 6 : poses == poses7 ? 4 : 3;
     unsigned pose = 0;
     int serial = option_on("OSK_SERIAL") || verify || matrix;
     fprintf(stderr, "run mode=%s serial=%d capture=%d audio=%d test=%d reference=%d verify=%d\n",
@@ -187,8 +192,7 @@ int main(int argc, char **argv) {
                 render_verify(f, frames);
             if (!verify && !osk_ui_active())
                 render_predict(f->draws.count);
-            if (matrix && pose < (poses[2] == 168 ? 4u : 3u) && t - start >= poses[pose] && !osk_ui_active() &&
-                f->draws.count) {
+            if (matrix && pose < pose_count && t - start >= poses[pose] && !osk_ui_active() && f->draws.count) {
                 double before = now();
                 render_matrix(f, poses[pose++]);
                 double elapsed = now() - before;

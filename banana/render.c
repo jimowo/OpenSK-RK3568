@@ -1,5 +1,6 @@
 #include "render.h"
 #include "cloud.h"
+#include "eight.h"
 #include "query.h"
 #include "asset/resource.h"
 #include "terrain.h"
@@ -824,8 +825,46 @@ static int draw(const OskFrameView *v, const OskDrawItem *it, const OskDrawItem 
             (matrix_mode == NO_STATICS && !synth && !it->lod && (type == OSK_VF_STATIC || type == OSK_VF_STATIC_NM)) ||
             (matrix_mode == NO_LOD && it->lod))
             return 1;
+        if (trace8 || eight) {
+            int kind = it->lod                                  ? E_LOD
+                       : type == OSK_VF_SKINNED                 ? E_ACTOR
+                       : synth || (mat->flags & OSK_MAT_EFFECT) ? E_FX
+                                                                : E_STATIC;
+            int target = cut && !blend;
+            if (trace8) {
+                u32 indices = count;
+                if (nr) {
+                    indices = 0;
+                    for (u32 k = 0; k < nr; k++)
+                        indices += runs[k].index_count;
+                }
+                if (target)
+                    record8(bind->diffuse, indices * instances);
+                fprintf(stderr,
+                        "item8 pose=%u kind=%d pass=%d tex=%u mesh=%u sub=%u mat=%u class=%u flags=%x level=%u "
+                        "light=%d mode=%d calls=%u inst=%u indices=%u\n",
+                        pose8, kind,
+                        blend ? 2
+                        : cut ? 1
+                              : 0,
+                        bind->diffuse, it->mesh, it->submesh, sub->material, mat->shader_class, mat->flags, lodlevel,
+                        lighting, mode, nr ? nr : 1, instances, indices * instances);
+            }
+            if (target) {
+                if (eight == kind || eight == E_CUT ||
+                    (eight >= E_FIRST && eight <= E_THIRD && (u32)(eight - E_FIRST) < nhot8 &&
+                     hot8[eight - E_FIRST].texture == bind->diffuse))
+                    return 1;
+                if (eight == E_COLOR)
+                    matrix_mode = NO_TEXTURE;
+                if (eight == E_DISCARD)
+                    matrix_mode = NO_DISCARD;
+            }
+        }
         stats.back += back;
         pipes_geometry(type, mode, back);
+        if (eight)
+            matrix_mode = BASELINE;
     }
     CloudSlot *q = qs + vk.slot;
     int ask = queries && q->pool && q->count < CLOUD_MAX && w_cloud_matrix(it->world);
@@ -939,7 +978,10 @@ void render_world(const OskFrameView *v, const OskDrawList *list, u32 fp, u32 fp
          * material and full depth order within each bin. Never move blends. */
         if (ordering && !reference && list->items[j].pass == OSK_PASS_ALPHA_TEST &&
             (key >> 60) == OSK_PASS_ALPHA_TEST) {
-            key = cutout_key(key);
+            key = eight == E_16    ? cutout_bands(key, 4)
+                  : eight == E_32  ? cutout_bands(key, 5)
+                  : eight == E_128 ? cutout_bands(key, 7)
+                                   : cutout_key(key);
             stats.ordered++;
         }
         if (reorder && !reference && list->items[j].pass == OSK_PASS_OPAQUE && !list->items[j].lod &&
@@ -1096,6 +1138,53 @@ static void geometry_trials(const OskAppFrame *f, u32 pose) {
 /* Repeat the same immutable draw list without presenting diagnostic frames.
  * Rotate order to distribute thermal and scheduling drift across variants. */
 void render_matrix(const OskAppFrame *f, u32 pose) {
+    if (option_on("OSK_EIGHT")) {
+        static const char *labels[E_COUNT] = {"base", "static", "actor", "lod",  "fx",   "cut",  "color", "discard",
+                                              "half", "b16",    "b32",   "b128", "hot1", "hot2", "hot3",  "repeat"};
+        static OskMeshLodCache snap;
+        static u32 rgb[WIDTH * HEIGHT];
+        snap = history;
+        pose8 = pose;
+        nhot8 = 0;
+        fprintf(stderr, "view8 pose=%u pos=%.1f,%.1f,%.1f dir=%.5f,%.5f,%.5f pressure=%.3f depth=%d live=%u\n", pose,
+                f->player_pos[0], f->player_pos[1], f->player_pos[2], f->view.view[8], f->view.view[9],
+                f->view.view[10], pressure, osk_world_occ_neon_active(), assets.live);
+        for (int r = -3; r < 16; r++)
+            for (int j = 0; j < (r == -3 ? 1 : E_COUNT); j++) {
+                trace8 = r == -3;
+                eight = trace8 ? 0 : (r + j * 5 + E_COUNT) % E_COUNT;
+                history = snap;
+                double start8 = clock_ms();
+                render_start();
+                if (eight == E_HALF)
+                    pipes_viewport(0, 0, WIDTH / 2, HEIGHT / 2);
+                render_world(&f->view, &f->draws, f->fp_first, f->fp_count);
+                double cpu = clock_ms() - start8;
+                render_submit();
+                const u32 *out = render_wait();
+                if (!out || !(vk.pass_ms > 0))
+                    exit(4);
+                if (trace8) {
+                    qsort(hot8, nhot8, sizeof *hot8, compare8);
+                    for (u32 i = 0; i < nhot8 && i < 3; i++)
+                        fprintf(stderr, "hot8 pose=%u rank=%u tex=%u indices=%u\n", pose, i + 1, hot8[i].texture,
+                                hot8[i].indices);
+                }
+                if (r < 0) {
+                    if (!eight)
+                        memcpy(rgb, out, sizeof rgb);
+                    continue;
+                }
+                u32 diff = 0;
+                for (u32 i = 0; i < WIDTH * HEIGHT; i++)
+                    diff += !!((out[i] ^ rgb[i]) & 0xffffffu);
+                fprintf(stderr, "eight pose=%u round=%d mode=%s gpu=%.5f cpu=%.5f draws=%u tris=%u pixels=%u miss=%u\n",
+                        pose, r, labels[eight], vk.pass_ms, cpu, stats.draws, stats.triangles, diff, stats.misses);
+            }
+        eight = trace8 = 0;
+        history = snap;
+        return;
+    }
     if (option_on("OSK_TRIAL7")) {
         int depth_trial = option_on("OSK_DEPTH_TRIAL");
         static const char *cuts[] = {"base", "box", "rigid", "depth", "combo", "repeat"};

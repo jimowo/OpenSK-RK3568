@@ -44,6 +44,11 @@ static inline int lamp_mask(const float c[3], float r, const float lamps[][9], u
 
     return mask;
 }
+static inline u64 cutout_bands(u64 key, unsigned bits) {
+    const unsigned shift = 24 - bits;
+    return (key & (15ull << 60)) | (((key >> shift) & ((1ull << bits) - 1)) << (60 - bits)) |
+           (((key >> 24) & 0xfffffffffull) << shift) | (key & ((1ull << shift) - 1));
+}
 static inline u64 cutout_key(u64 key) {
     return (key & (15ull << 60)) | (((key >> 18) & 63ull) << 54) | (((key >> 24) & 0xfffffffffull) << 18) |
            (key & 0x3ffffull);

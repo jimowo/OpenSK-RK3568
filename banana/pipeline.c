@@ -158,7 +158,8 @@ static VkPipeline create(int cull, int type, int mode, VkShaderModule vs, VkShad
         for (u32 i = 1; i < SHADER_COUNT; i++) {
             if (i == NO_LIGHTS && type == PARTICLE)
                 continue;
-            pipes[i][cull][type][mode] = compile_pipe(i, cull, type, mode, vs, fs);
+            pipes[i][cull][type][mode] =
+                compile_pipe(i == NO_TEXTURE && option_on("OSK_EIGHT") ? 5u : i, cull, type, mode, vs, fs);
         }
     }
     return compile_pipe(0, cull, type, mode, vs, fs);

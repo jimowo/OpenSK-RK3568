@@ -53,6 +53,7 @@ void main(){
 #ifdef SIMPLE_CUT
     if (experiment!=2u && sample0.a*light.a < pc.scale.w) discard;
 #endif
+    if(experiment==5u){result=vec4(1);return;}
     result=vec4(mix(sample0.rgb*light.rgb,f.fog.rgb,fogMix),sample0.a*light.a);
 #else
     float alpha=sample0.a*light.a;
@@ -61,6 +62,7 @@ void main(){
         uvec2 cell=uvec2(clamp(floor((world.xy+f.eye.xy-pc.extra.xy)*pc.extra.z),vec2(0),vec2(3)));
         if(((pc.flags.w>>(cell.x+4u*cell.y))&1u)!=0u) discard;
     }
+    if(experiment==5u){result=vec4(1);return;}
     vec3 c=sample0.rgb*(light.rgb+(pc.flags.z==64u?vec3(0):pc.extra.rgb));
     if ((pc.flags.x&64u)!=0u && pc.flags.z!=64u)
         c=sample0.rgb*(light.rgb+pc.extra.rgb*fetchColor(img[2],uv).rgb);
